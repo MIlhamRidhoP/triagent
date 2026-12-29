@@ -130,6 +130,7 @@ def run_pipeline(
     plans_file: str | Path | None = None,
     sentinels_file: str | Path | None = None,
     recording: str | Path | None = None,
+    baseline_source: str = "none",
     baseline_recording: str | Path | None = None,
     model_id: str = DEFAULT_MODEL,
     budget_usd: float = 5.0,
@@ -172,10 +173,20 @@ def run_pipeline(
     budget = RunBudget(budget_usd)
     adapter = _make_plan_adapter(plan_source, model_id=model_id, budget=budget, recording=recording)
     opinion = None
-    if baseline_recording is not None:
-        opinion = OpinionAdapter(model_id, RecordingResponder.from_file(str(baseline_recording)))
-    elif opinion_responder is not None:
-        opinion = OpinionAdapter(model_id, opinion_responder)
+    if opinion_responder is not None:  # offline tests
+        opinion = OpinionAdapter(model_id, opinion_responder, budget=budget)
+    elif baseline_source == "recording" or baseline_recording is not None:
+        if baseline_recording is None:
+            raise VerifyError("baseline source 'recording' needs --baseline-recording")
+        opinion = OpinionAdapter(
+            model_id, RecordingResponder.from_file(str(baseline_recording)), budget=budget
+        )
+    elif baseline_source == "live":
+        opinion = OpinionAdapter(
+            model_id, LiveResponder(model_id), budget=budget, require_pricing=True
+        )
+    elif baseline_source != "none":
+        raise VerifyError(f"unknown baseline source {baseline_source!r}")
 
     run_id = uuid.uuid4().hex
     results: list[dict[str, Any]] = []

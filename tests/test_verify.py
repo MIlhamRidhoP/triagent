@@ -495,3 +495,31 @@ def test_pipeline_wires_sarif_to_score_offline(tmp_path) -> None:
     assert report["alert_units"] == 7
     assert c == {"tp": 4, "fp": 0, "tn": 3, "fn": 0, "errors": 0, "total": 7}
     assert set(report["scanner_missed_tp"]) == {"BM-102", "BM-106"}
+
+
+def test_pipeline_wires_opinion_baseline_and_mcnemar(tmp_path) -> None:
+    from triagent.verify.pipeline import run_pipeline
+
+    def opinion(finding_id, system, user):  # FAKE: always says likely_tp
+        return ResponderResult(
+            text=json.dumps({"verdict": "likely_tp", "confidence": 0.5, "reason": "x"}),
+            tokens_in=5,
+            tokens_out=3,
+        )
+
+    fake = _FakeVerifier({"BM-101", "BM-103", "BM-104", "BM-105"})
+    report = run_pipeline(
+        "reports/phase-4/semgrep/ledger-bench.wide.sarif",
+        "benchmark-test",
+        "benchmark-test/ground-truth.yaml",
+        tmp_path / "out",
+        plan_source="file",
+        split="test",
+        plans_file="benchmark-test/verify/plans.json",
+        verifier=fake,
+        opinion_responder=opinion,
+    )
+    mc = report["score"]["mcnemar_vs_baseline"]
+    # opinion calls one of the seven alert units wrong on each trap (always positive)
+    assert mc["baseline_only"] == 0 and mc["verifier_only"] == 3
+    assert report["cost"]["calls"] == 7

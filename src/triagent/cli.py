@@ -416,8 +416,11 @@ def verify_pipeline(
     recording: Annotated[
         Path | None, typer.Option(help="Cassette for recording plan source.")
     ] = None,
+    baseline_source: Annotated[
+        str, typer.Option(help="LLM-opinion baseline: none | recording | live.")
+    ] = "none",
     baseline_recording: Annotated[
-        Path | None, typer.Option(help="Cassette for the LLM-opinion baseline.")
+        Path | None, typer.Option(help="Cassette for a recording baseline.")
     ] = None,
     model: Annotated[str, typer.Option(help="Model id for recording/live.")] = "claude-opus-5-6",
     budget_usd: Annotated[float, typer.Option(help="Whole-run spend cap (USD).")] = 5.0,
@@ -438,6 +441,7 @@ def verify_pipeline(
             plans_file=plans,
             sentinels_file=sentinels,
             recording=recording,
+            baseline_source=baseline_source,
             baseline_recording=baseline_recording,
             model_id=model,
             budget_usd=budget_usd,
