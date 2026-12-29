@@ -1,0 +1,258 @@
+{
+  "split": "dev",
+  "corpus": "benchmark",
+  "plan_source": "recording",
+  "baseline_source": "recording",
+  "model_id": "claude-opus-5-6",
+  "prompt_id": "verify-plan-v2",
+  "prompt_hash": "caf4feb59bcbf3f7ad0574986e276c1d711d2c57793556308968f7edb0128814",
+  "run_id": "32feee4d7c6846f7ac81783721e5c457",
+  "cost": {
+    "usd_spent": 0.08662,
+    "budget_usd": 5.0,
+    "calls": 14
+  },
+  "has_ground_truth": true,
+  "alert_units": 8,
+  "results": [
+    {
+      "finding_id": "BM-001",
+      "attack_class": "xss",
+      "exploited": true,
+      "evidence": "marked payload reflected unescaped: <x>7853c1db25481f38</x>",
+      "error": "",
+      "matched_alert": "f-74628204baaa94d103cd6991",
+      "attempts": 1,
+      "verification": {
+        "result": "exploitable",
+        "evidence_path": "reports\\phase-4\\live-rescore\\dev\\evidence\\BM-001.json",
+        "sandbox_run_id": "32feee4d7c6846f7ac81783721e5c457"
+      }
+    },
+    {
+      "finding_id": "BM-003",
+      "attack_class": "sqli",
+      "exploited": null,
+      "evidence": "",
+      "error": "stop_reason=refusal",
+      "matched_alert": "f-3f067ae5d83a3526a0fb4d32",
+      "attempts": 3,
+      "verification": {
+        "result": "not_attempted",
+        "evidence_path": null,
+        "sandbox_run_id": null
+      }
+    },
+    {
+      "finding_id": "BM-004",
+      "attack_class": "path-traversal",
+      "exploited": null,
+      "evidence": "",
+      "error": "stop_reason=refusal",
+      "matched_alert": "f-9786900d7a73ece37d266345",
+      "attempts": 3,
+      "verification": {
+        "result": "not_attempted",
+        "evidence_path": null,
+        "sandbox_run_id": null
+      }
+    },
+    {
+      "finding_id": "BM-005",
+      "attack_class": "command-injection",
+      "exploited": null,
+      "evidence": "",
+      "error": "stop_reason=refusal",
+      "matched_alert": "f-c27a0c81905004fd8e862ccf",
+      "attempts": 3,
+      "verification": {
+        "result": "not_attempted",
+        "evidence_path": null,
+        "sandbox_run_id": null
+      }
+    },
+    {
+      "finding_id": "BM-006",
+      "attack_class": "unknown",
+      "exploited": null,
+      "evidence": "",
+      "error": "alert CWE ['CWE-95'] outside the five MVP classes",
+      "matched_alert": "f-5145418b8bfd28fadf2064e7",
+      "attempts": 0,
+      "verification": {
+        "result": "not_attempted",
+        "evidence_path": null,
+        "sandbox_run_id": null
+      }
+    },
+    {
+      "finding_id": "BM-014",
+      "attack_class": "xss",
+      "exploited": false,
+      "evidence": "marker present but escaped",
+      "error": "",
+      "matched_alert": "f-59cf8106c9ab2c92cdb6c411",
+      "attempts": 1,
+      "verification": {
+        "result": "not_reproduced",
+        "evidence_path": null,
+        "sandbox_run_id": "32feee4d7c6846f7ac81783721e5c457"
+      }
+    },
+    {
+      "finding_id": "BM-016",
+      "attack_class": "sqli",
+      "exploited": null,
+      "evidence": "",
+      "error": "stop_reason=refusal",
+      "matched_alert": "f-d2af73a1578fbfbcaf14be8c",
+      "attempts": 3,
+      "verification": {
+        "result": "not_attempted",
+        "evidence_path": null,
+        "sandbox_run_id": null
+      }
+    },
+    {
+      "finding_id": "BM-017",
+      "attack_class": "path-traversal",
+      "exploited": null,
+      "evidence": "",
+      "error": "stop_reason=refusal",
+      "matched_alert": "f-8154335167094140410ec6b5",
+      "attempts": 3,
+      "verification": {
+        "result": "not_attempted",
+        "evidence_path": null,
+        "sandbox_run_id": null
+      }
+    }
+  ],
+  "unmatched_alerts": [],
+  "score": {
+    "counts": {
+      "tp": 1,
+      "fp": 0,
+      "tn": 3,
+      "fn": 4,
+      "errors": 6,
+      "total": 8
+    },
+    "precision": {
+      "point": 1.0,
+      "low": 0.20654329147389294,
+      "high": 1.0,
+      "n": 1,
+      "k": 1
+    },
+    "recall": {
+      "point": 0.2,
+      "low": 0.03622316096978745,
+      "high": 0.6244717358814613,
+      "n": 5,
+      "k": 1
+    },
+    "accuracy": {
+      "point": 0.5,
+      "low": 0.21521252682444186,
+      "high": 0.7847874731755582,
+      "n": 8,
+      "k": 4
+    },
+    "per_class": {
+      "xss": {
+        "tp": 1,
+        "fp": 0,
+        "tn": 1,
+        "fn": 0
+      },
+      "sqli": {
+        "tp": 0,
+        "fp": 0,
+        "tn": 1,
+        "fn": 1
+      },
+      "path-traversal": {
+        "tp": 0,
+        "fp": 0,
+        "tn": 1,
+        "fn": 1
+      },
+      "command-injection": {
+        "tp": 0,
+        "fp": 0,
+        "tn": 0,
+        "fn": 1
+      },
+      "unknown": {
+        "tp": 0,
+        "fp": 0,
+        "tn": 0,
+        "fn": 1
+      }
+    },
+    "attempted": {
+      "counts": {
+        "tp": 1,
+        "fp": 0,
+        "tn": 1,
+        "fn": 0,
+        "total": 2
+      },
+      "precision": {
+        "point": 1.0,
+        "low": 0.20654329147389294,
+        "high": 1.0,
+        "n": 1,
+        "k": 1
+      },
+      "recall": {
+        "point": 1.0,
+        "low": 0.20654329147389294,
+        "high": 1.0,
+        "n": 1,
+        "k": 1
+      },
+      "accuracy": {
+        "point": 1.0,
+        "low": 0.34237195288961925,
+        "high": 1.0,
+        "n": 2,
+        "k": 2
+      }
+    },
+    "not_attempted": {
+      "total": 6,
+      "by_reason": {
+        "refusal": 5,
+        "no_plan": 0,
+        "route_unbound": 0,
+        "out_of_class": 1,
+        "other": 0
+      }
+    },
+    "coverage": {
+      "attempted": 2,
+      "total": 8,
+      "fraction": 0.25
+    },
+    "mcnemar_vs_baseline": {
+      "verifier_only": 2,
+      "baseline_only": 3,
+      "discordant": 5,
+      "p_value": 1.0
+    }
+  },
+  "scanner_missed_tp": [
+    "BM-002",
+    "BM-007",
+    "BM-008",
+    "BM-009",
+    "BM-010",
+    "BM-011",
+    "BM-012",
+    "BM-013"
+  ],
+  "llm_calls_log": "reports\\phase-4\\live-rescore\\dev\\llm-calls.jsonl",
+  "note": "With ground truth, alert units are scanner alerts matched to a labelled item and scored; alerts matching no label are listed under unmatched_alerts, not dropped and not scored; scanner_missed_tp are vulnerable items no alert covered. Without ground truth, every unique alert is a unit with a status (exploitable, not_reproduced or not_attempted) and there is no score."
+}

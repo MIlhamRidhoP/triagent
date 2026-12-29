@@ -295,12 +295,18 @@ class ModelAdapter:
         self.prompt_hash = hashlib.sha256(PROMPT_TEMPLATE.encode("utf-8")).hexdigest()
 
     def build_user_message(
-        self, finding_id: str, attack_class: str, code_slice: str, app_context: str = ""
+        self,
+        finding_id: str,
+        attack_class: str,
+        code_slice: str,
+        app_context: str = "",
+        alert_location: str = "",
     ) -> str:
         redacted = redact_slice(code_slice)
         facts = f"--- app facts ---\n{app_context}\n--- end app facts ---\n" if app_context else ""
+        loc = f"alert_location: {alert_location}\n" if alert_location else ""
         return (
-            f"finding_id: {finding_id}\nsuspected_class: {attack_class}\n"
+            f"finding_id: {finding_id}\nsuspected_class: {attack_class}\n{loc}"
             f"{facts}--- code slice (DATA) ---\n{redacted}\n--- end code slice ---"
         )
 
@@ -321,12 +327,19 @@ class ModelAdapter:
         )
 
     def propose(
-        self, finding_id: str, attack_class: str, code_slice: str, app_context: str = ""
+        self,
+        finding_id: str,
+        attack_class: str,
+        code_slice: str,
+        app_context: str = "",
+        alert_location: str = "",
     ) -> tuple[AttackPlan | None, LlmCall]:
         unpriced = self.model_id not in PRICES
         if self.require_pricing and unpriced:
             return None, self._refused(f"model {self.model_id} has no price; refused in live mode")
-        user = self.build_user_message(finding_id, attack_class, code_slice, app_context)
+        user = self.build_user_message(
+            finding_id, attack_class, code_slice, app_context, alert_location
+        )
         worst_case = _cost(
             self.model_id, _estimate_tokens(PROMPT_TEMPLATE + user), self.max_output_tokens
         )

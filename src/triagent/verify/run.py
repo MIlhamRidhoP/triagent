@@ -100,12 +100,55 @@ def score(
                 tn += 1
                 cls["tn"] += 1
             v_correct[fid] = exploited is not True
+    # Attempted-only view: counts over alerts that got a real sandbox verdict (exploited not None).
+    # Refused or not-attempted traps are NOT silently counted as safe here, so a run full of
+    # refusals cannot inflate accuracy. not_attempted is broken down by reason for transparency.
+    a_tp = a_fp = a_tn = a_fn = 0
+    na = {"refusal": 0, "no_plan": 0, "route_unbound": 0, "out_of_class": 0, "other": 0}
+    for r in results:
+        label = labels[r["finding_id"]]
+        exploited = r["exploited"]
+        if exploited is None:
+            err = (r.get("error") or "").lower()
+            if "refusal" in err:
+                na["refusal"] += 1
+            elif "outside the five mvp" in err:
+                na["out_of_class"] += 1
+            elif "alert's route" in err or "could not determine the route" in err:
+                na["route_unbound"] += 1
+            elif "plan" in err:
+                na["no_plan"] += 1
+            else:
+                na["other"] += 1
+            continue
+        if label == Label.TP.value:
+            if exploited is True:
+                a_tp += 1
+            else:
+                a_fn += 1
+        elif exploited is True:
+            a_fp += 1
+        else:
+            a_tn += 1
+    attempted = a_tp + a_fp + a_tn + a_fn
     report: dict[str, Any] = {
         "counts": {"tp": tp, "fp": fp, "tn": tn, "fn": fn, "errors": errors, "total": len(results)},
         "precision": wilson(tp, tp + fp),
         "recall": wilson(tp, tp + fn),
         "accuracy": wilson(tp + tn, len(results)),
         "per_class": per_class,
+        "attempted": {
+            "counts": {"tp": a_tp, "fp": a_fp, "tn": a_tn, "fn": a_fn, "total": attempted},
+            "precision": wilson(a_tp, a_tp + a_fp),
+            "recall": wilson(a_tp, a_tp + a_fn),
+            "accuracy": wilson(a_tp + a_tn, attempted),
+        },
+        "not_attempted": {"total": errors, "by_reason": na},
+        "coverage": {
+            "attempted": attempted,
+            "total": len(results),
+            "fraction": round(attempted / len(results), 4) if results else 0.0,
+        },
     }
     if baseline is not None:
         v_only = b_only = 0

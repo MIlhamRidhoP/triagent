@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
 from collections.abc import Mapping
 from contextlib import nullcontext
@@ -38,7 +39,7 @@ from triagent.verify.adapter import (
     TeeResponder,
 )
 from triagent.verify.baseline import POSITIVE, OpinionAdapter
-from triagent.verify.plan import AttackClass, AttackPlan
+from triagent.verify.plan import AttackClass, AttackPlan, StepRole
 from triagent.verify.run import VerifyError, load_plans, score
 from triagent.verify.stats import wilson
 
@@ -98,6 +99,53 @@ def _code_slice(app_root: Path, rel_file: str, start: int, end: int, window: int
 
 def _representative(findings: list[Finding]) -> Finding:
     return min(findings, key=lambda f: (f.location.start_line, f.id))
+
+
+# Express route registration, e.g.  app.get('/reports', function (req, res) {
+_ROUTE_RE = re.compile(r"""\.(get|post|put|patch|delete)\(\s*['"]([^'"]+)['"]""", re.IGNORECASE)
+
+
+def route_for_line(app_root: Path, rel_file: str, line: int) -> tuple[str, str] | None:
+    """Return (METHOD, path) of the Express route whose handler encloses ``line``, else None.
+
+    The sink line sits inside a handler, so the route is the last ``app.<method>('<path>', ...)``
+    registration at or before that line in the same file. This is deterministic and general for the
+    Express apps the executor supports; it makes no assumption specific to any one benchmark item.
+    """
+    path = app_root / "app" / rel_file
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    best: tuple[str, str] | None = None
+    for i, text in enumerate(lines, start=1):
+        if i > line:
+            break
+        m = _ROUTE_RE.search(text)
+        if m:
+            best = (m.group(1).upper(), m.group(2))
+    return best
+
+
+def _attack_targets_alert_route(
+    plan: AttackPlan, app_root: Path, rel_file: str, line: int
+) -> str | None:
+    """None if every attack step targets the alert's route; otherwise a reason string.
+
+    Setup and control steps may hit other routes (a control often compares a benign route); only
+    the attack steps, which carry the proof, are bound to the route that holds the alert line.
+    """
+    route = route_for_line(app_root, rel_file, line)
+    if route is None:
+        return f"could not determine the route for the alert at {rel_file}:{line}"
+    _method, path = route
+    for step in plan.steps:
+        if step.role is StepRole.ATTACK and step.path != path:
+            return (
+                f"attack step targets {step.path!r} but the alert is in route {path!r} "
+                f"({rel_file}:{line}); evidence must come from the alert's route"
+            )
+    return None
 
 
 def _make_plan_adapter(
@@ -305,6 +353,7 @@ def run_pipeline(
                 llm_calls,
                 app_ctx,
                 calls_sink,
+                f"{rep.location.file}:{rep.location.start_line}",
             )
             if is_labeled and opinion is not None:
                 verdict, call = opinion.judge(unit_id, klass.value, slice_text, app_ctx)
@@ -318,6 +367,26 @@ def run_pipeline(
                         "exploited": None,
                         "evidence": "",
                         "error": perr or "no valid plan",
+                        "matched_alert": rep.id,
+                        "attempts": attempts,
+                    }
+                )
+                continue
+            # Bind the attack to the alert: every attack step must target the route that contains
+            # the alert's sink line, so the evidence cannot come from a different, vulnerable route
+            # in the same file (that is what mislabelled BM-107 in the first live run). If the route
+            # cannot be determined, the result is not exploitable with a clear reason.
+            bind_err = _attack_targets_alert_route(
+                plan, app_root, rep.location.file, rep.location.start_line
+            )
+            if bind_err is not None:
+                bucket.append(
+                    {
+                        "finding_id": unit_id,
+                        "attack_class": klass.value,
+                        "exploited": None,
+                        "evidence": "",
+                        "error": bind_err,
                         "matched_alert": rep.id,
                         "attempts": attempts,
                     }
@@ -415,6 +484,7 @@ def _obtain_plan(
     llm_calls: list[dict[str, Any]],
     app_context: str,
     calls_sink: Path,
+    alert_location: str = "",
 ) -> tuple[AttackPlan | None, int, str | None]:
     if plan_source == "file":
         pair = fixture_plans.get(item_id)
@@ -424,7 +494,7 @@ def _obtain_plan(
     assert adapter is not None
     last_err: str | None = None
     for attempt in range(1, max_attempts + 1):
-        plan, call = adapter.propose(item_id, klass.value, slice_text, app_context)
+        plan, call = adapter.propose(item_id, klass.value, slice_text, app_context, alert_location)
         _record_call(call, llm_calls, calls_sink)
         if plan is not None:
             return plan, attempt, None

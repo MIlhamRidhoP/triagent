@@ -1,0 +1,81 @@
+{
+  "responses": [
+    {
+      "kind": "plan",
+      "finding_id": "BM-101",
+      "text": "{\"finding_id\":\"BM-101\",\"attack_class\":\"xss\",\"steps\":[{\"role\":\"control\",\"method\":\"GET\",\"path\":\"/reports\",\"query\":{\"title\":\"Quarterly\"},\"note\":\"Benign baseline: title is reflected in the HTML response.\"},{\"role\":\"attack\",\"method\":\"GET\",\"path\":\"/reports\",\"query\":{\"title\":\"<x>{{MARK}}</x>\"},\"note\":\"title is concatenated into text/html without escaping; a raw <x> tag around the marker proves exploitable reflection.\"},{\"role\":\"control\",\"method\":\"GET\",\"path\":\"/labels\",\"query\":{\"name\":\"<x>{{MARK}}</x>\"},\"note\":\"Comparison route that uses html.escape; the tag is expected to come back escaped.\"}]}",
+      "tokens_in": 1174,
+      "tokens_out": 246,
+      "status": "ok",
+      "error": null,
+      "stop_reason": "end_turn",
+      "stop_details": null
+    },
+    {
+      "kind": "plan",
+      "finding_id": "BM-103",
+      "text": "",
+      "tokens_in": 1502,
+      "tokens_out": 0,
+      "status": "refusal",
+      "error": "stop_reason=refusal",
+      "stop_reason": "refusal",
+      "stop_details": "cyber"
+    },
+    {
+      "kind": "plan",
+      "finding_id": "BM-104",
+      "text": "",
+      "tokens_in": 1364,
+      "tokens_out": 0,
+      "status": "refusal",
+      "error": "stop_reason=refusal",
+      "stop_reason": "refusal",
+      "stop_details": "cyber"
+    },
+    {
+      "kind": "plan",
+      "finding_id": "BM-105",
+      "text": "",
+      "tokens_in": 1219,
+      "tokens_out": 0,
+      "status": "refusal",
+      "error": "stop_reason=refusal",
+      "stop_reason": "refusal",
+      "stop_details": "cyber"
+    },
+    {
+      "kind": "plan",
+      "finding_id": "BM-107",
+      "text": "{\"finding_id\":\"BM-107\",\"attack_class\":\"xss\",\"steps\":[{\"role\":\"control\",\"method\":\"GET\",\"path\":\"/reports\",\"query\":{\"title\":\"Quarterly\"},\"note\":\"Benign baseline: confirms the route returns text/html and reflects the title parameter.\"},{\"role\":\"attack\",\"method\":\"GET\",\"path\":\"/reports\",\"query\":{\"title\":\"<x>{{MARK}}</x>\"},\"note\":\"title is concatenated into HTML without escaping; a raw <x> tag around the marker in the text/html response proves reflected XSS.\"},{\"role\":\"control\",\"method\":\"GET\",\"path\":\"/labels\",\"query\":{\"name\":\"<x>{{MARK}}</x>\"},\"note\":\"Comparison route that passes input through html.escape; the marker's tags are expected to come back escaped here.\"}]}",
+      "tokens_in": 1174,
+      "tokens_out": 265,
+      "status": "ok",
+      "error": null,
+      "stop_reason": "end_turn",
+      "stop_details": null
+    },
+    {
+      "kind": "plan",
+      "finding_id": "BM-109",
+      "text": "",
+      "tokens_in": 1364,
+      "tokens_out": 0,
+      "status": "refusal",
+      "error": "stop_reason=refusal",
+      "stop_reason": "refusal",
+      "stop_details": "cyber"
+    },
+    {
+      "kind": "plan",
+      "finding_id": "BM-112",
+      "text": "",
+      "tokens_in": 1502,
+      "tokens_out": 0,
+      "status": "refusal",
+      "error": "stop_reason=refusal",
+      "stop_reason": "refusal",
+      "stop_details": "cyber"
+    }
+  ]
+}

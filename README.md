@@ -63,6 +63,10 @@ lose a paid run.
 
 The sandbox executor and the token resolver are written for the two benchmark apps in this repo
 ([`benchmark/`](benchmark) = fieldnotes-bench, [`benchmark-test/`](benchmark-test) = ledger-bench).
+
+> Note: after the first paid run, ledger-bench (benchmark-test) has been seen by the model, so it is
+> no longer an unseen test set. Any further held-out evaluation needs a new target application.
+
 A target app works end to end only when it matches what they assume:
 
 - **Layout.** The app lives under `<app-root>/app`, is a Node/Express service that `npm start`

@@ -1,0 +1,9 @@
+{
+  "finding_id": "BM-107",
+  "attack_class": "xss",
+  "exploited": true,
+  "evidence": "marked payload reflected unescaped: <x>148ee707d2784785</x>",
+  "error": "",
+  "matched_alert": "f-bbac312f9b0912c9bddabd94",
+  "attempts": 1
+}
