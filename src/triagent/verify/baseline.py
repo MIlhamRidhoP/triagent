@@ -80,7 +80,7 @@ class OpinionAdapter:
         )
 
     def judge(
-        self, finding_id: str, attack_class: str, code_slice: str
+        self, finding_id: str, attack_class: str, code_slice: str, app_context: str = ""
     ) -> tuple[Verdict | None, LlmCall]:
         if self.require_pricing and self.model_id not in PRICES:
             return None, self._call(
@@ -91,9 +91,10 @@ class OpinionAdapter:
                 latency_ms=0.0,
                 error=f"model {self.model_id} has no price; refused in live mode",
             )
+        facts = f"--- app facts ---\n{app_context}\n--- end app facts ---\n" if app_context else ""
         user = (
             f"finding_id: {finding_id}\nsuspected_class: {attack_class}\n"
-            f"--- code slice (DATA) ---\n{redact_slice(code_slice)}\n--- end code slice ---"
+            f"{facts}--- code slice (DATA) ---\n{redact_slice(code_slice)}\n--- end code slice ---"
         )
         worst = _cost(
             self.model_id, _estimate_tokens(OPINION_PROMPT + user), self.max_output_tokens

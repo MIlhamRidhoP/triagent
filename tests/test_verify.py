@@ -523,3 +523,53 @@ def test_pipeline_wires_opinion_baseline_and_mcnemar(tmp_path) -> None:
     # opinion calls one of the seven alert units wrong on each trap (always positive)
     assert mc["baseline_only"] == 0 and mc["verifier_only"] == 3
     assert report["cost"]["calls"] == 7
+
+
+def test_pipeline_model_path_records_responses_offline(tmp_path) -> None:
+    # The model path with plan_source=recording replays a cassette (no network), and must persist
+    # every raw response and LlmCall to disk so a crash cannot lose a paid run.
+    from triagent.verify.pipeline import run_pipeline
+    from triagent.verify.run import load_plans
+
+    responses = []
+    for plan, _sentinel in load_plans("benchmark-test/verify/plans.json"):
+        responses.append(
+            {
+                "finding_id": plan.finding_id,
+                "text": json.dumps(plan.model_dump(mode="json")),
+                "tokens_in": 900,
+                "tokens_out": 150,
+                "status": "ok",
+            }
+        )
+    cassette = tmp_path / "plans-cassette.json"
+    cassette.write_text(json.dumps({"responses": responses}), encoding="utf-8")
+
+    out = tmp_path / "out"
+    fake = _FakeVerifier({"BM-101", "BM-103", "BM-104", "BM-105"})
+    report = run_pipeline(
+        "reports/phase-4/semgrep/ledger-bench.wide.sarif",
+        "benchmark-test",
+        "benchmark-test/ground-truth.yaml",
+        out,
+        plan_source="recording",
+        split="test",
+        recording=cassette,
+        sentinels_file="benchmark-test/verify/plans.json",
+        verifier=fake,
+    )
+    assert report["score"]["counts"] == {
+        "tp": 4,
+        "fp": 0,
+        "tn": 3,
+        "fn": 0,
+        "errors": 0,
+        "total": 7,
+    }
+    assert report["model_id"] == "claude-opus-5-6" and report["cost"]["calls"] == 7
+    assert (out / "plan-calls.jsonl").exists()
+    assert (out / "plan-cassette.json").exists()
+    assert (out / "llm-calls.jsonl").exists()
+    # the durable JSONL holds one replayable record per call
+    lines = [x for x in (out / "plan-calls.jsonl").read_text(encoding="utf-8").splitlines() if x]
+    assert len(lines) == 7 and json.loads(lines[0])["kind"] == "plan"

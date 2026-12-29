@@ -53,7 +53,33 @@ measure any model's ability to write a plan: no model call has been made yet. Th
 benchmark apps are PoC-backed but **have not yet been checked by a second person** (O-10). A live,
 model-sourced run (and the opinion baseline it is compared against with McNemar) is wired but
 unrun, because it needs a paid API; the model, call count and estimated cost are reported before
-any such run.
+any such run. To make that one paid run, install the live extra (`pip install -e .[live]`, which
+pins the `anthropic` SDK) and run [`scripts/run-live.ps1`](scripts/run-live.ps1): it asks for an
+API key without echoing it, sets it for that process only, holds the dev and test splits to a
+combined spend cap, and persists every raw model response and call record to disk so a crash cannot
+lose a paid run.
+
+### What target applications the pipeline can verify
+
+The sandbox executor and the token resolver are written for the two benchmark apps in this repo
+([`benchmark/`](benchmark) = fieldnotes-bench, [`benchmark-test/`](benchmark-test) = ledger-bench).
+A target app works end to end only when it matches what they assume:
+
+- **Layout.** The app lives under `<app-root>/app`, is a Node/Express service that `npm start`
+  launches on port 3000, and is brought up by the sandbox stack in
+  [`benchmark/verify/`](benchmark/verify) (`docker-compose`, `internal: true`, no egress).
+- **Login.** Authentication is `POST /login` with a JSON body `{"username", "password"}` returning
+  `{"token"}`; the password is `username + "-pw"` and the user `alice` is seeded. The plan runner
+  resolves `{{TOKEN:alice}}` by logging in and substituting a real bearer token. An app with a
+  different login shape needs a change to [`run-plan.js`](benchmark/verify/run-plan.js).
+- **Sentinel (path traversal only).** The oracle needs one secret string that lives outside the
+  public directory. Give it with `--sentinels <file>`; the hand-written plans file carries one per
+  item.
+
+An arbitrary Express app is **not** supported yet: a different port, start command, login flow, or
+project layout will not run until the executor and the runner are generalized (tracked in
+[`PLAN.md`](PLAN.md)). The five supported vulnerability classes are XSS, SQL injection, path
+traversal, command injection and open redirect.
 
 Not built yet, and tracked in [`PLAN.md`](PLAN.md) as deferred: multi-provider triage, tree-sitter
 context slicing, the GitHub Action and PR comments, automated fixes, the dashboard, SonarCloud and

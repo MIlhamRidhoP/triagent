@@ -12,6 +12,7 @@ with a fake responder and a fake verifier injected through ``verifier``.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from collections.abc import Mapping
@@ -26,11 +27,14 @@ from triagent.ingest.sarif import parse_sarif
 from triagent.models import Finding, Verification, VerificationResult
 from triagent.normalize import normalize_findings
 from triagent.verify.adapter import (
+    PROMPT_ID,
+    PROMPT_TEMPLATE,
     FakeResponder,
     LiveResponder,
     ModelAdapter,
     RecordingResponder,
     RunBudget,
+    TeeResponder,
 )
 from triagent.verify.baseline import POSITIVE, OpinionAdapter
 from triagent.verify.plan import AttackClass, AttackPlan
@@ -38,6 +42,19 @@ from triagent.verify.run import VerifyError, load_plans, score
 from triagent.verify.stats import wilson
 
 DEFAULT_MODEL = "claude-opus-5-6"
+
+# Neutral application facts given to the model for every alert in the benchmark corpora. Derived
+# from the dev app (fieldnotes-bench) only; it leaks no label, PoC or sentinel. The two apps share
+# the same login convention, so one context fits both.
+BENCHMARK_APP_CONTEXT = (
+    "The target is a small Express JSON API already running at http://app:3000 in the sandbox.\n"
+    'Authenticate by POST /login with a JSON body {"username": ..., "password": ...}; it '
+    'returns {"token": ...}. A valid test user is username "alice". To act as that user, put '
+    'the placeholder {{TOKEN:alice}} in an Authorization header ("Bearer {{TOKEN:alice}}"); the '
+    "runner logs in and substitutes a real token, so you never need the password.\n"
+    "Request input arrives in the query string or the JSON body. Use only the routes shown in the "
+    "code slice; do not assume any other endpoint exists."
+)
 
 # Scanner CWE to MVP attack class. Taken from the alert, never from the label (no label leak).
 CWE_TO_CLASS = {
@@ -136,7 +153,8 @@ def run_pipeline(
     budget_usd: float = 5.0,
     max_attempts: int = 3,
     line_tolerance: int = 2,
-    window: int = 40,
+    window: int = 80,
+    app_context: str | None = None,
     strip_prefix: str = "/src",  # the container scan root used by the Semgrep runner
     docker_dir: Path | None = None,
     verifier: Verifier | None = None,
@@ -170,8 +188,13 @@ def run_pipeline(
             fixture_plans[plan.finding_id] = (plan, sentinel)
             sentinels[plan.finding_id] = sentinel
 
+    app_ctx = BENCHMARK_APP_CONTEXT if app_context is None else app_context
+    calls_sink = out / "llm-calls.jsonl"
+
     budget = RunBudget(budget_usd)
     adapter = _make_plan_adapter(plan_source, model_id=model_id, budget=budget, recording=recording)
+    if adapter is not None:
+        adapter.responder = TeeResponder(adapter.responder, str(out / "plan-calls.jsonl"), "plan")
     opinion = None
     if opinion_responder is not None:  # offline tests
         opinion = OpinionAdapter(model_id, opinion_responder, budget=budget)
@@ -187,6 +210,10 @@ def run_pipeline(
         )
     elif baseline_source != "none":
         raise VerifyError(f"unknown baseline source {baseline_source!r}")
+    if opinion is not None:
+        opinion.responder = TeeResponder(
+            opinion.responder, str(out / "opinion-calls.jsonl"), "opinion"
+        )
 
     run_id = uuid.uuid4().hex
     results: list[dict[str, Any]] = []
@@ -237,10 +264,12 @@ def run_pipeline(
                 fixture_plans,
                 max_attempts,
                 llm_calls,
+                app_ctx,
+                calls_sink,
             )
             if opinion is not None:
-                verdict, call = opinion.judge(item_id, klass.value, slice_text)
-                llm_calls.append(call.model_dump(mode="json"))
+                verdict, call = opinion.judge(item_id, klass.value, slice_text, app_ctx)
+                _record_call(call, llm_calls, calls_sink)
                 baseline[item_id] = verdict in POSITIVE if verdict is not None else False
             if plan is None:
                 results.append(
@@ -268,11 +297,17 @@ def run_pipeline(
         results, {r["finding_id"]: labels[r["finding_id"]] for r in results}, baseline or None
     )
     scanner_missed = sorted(i.id for i in gt.items if i.label is Label.TP and not assigned[i.id])
+    _build_cassette(out / "plan-calls.jsonl", out / "plan-cassette.json")
+    _build_cassette(out / "opinion-calls.jsonl", out / "opinion-cassette.json")
+    uses_model = plan_source in ("recording", "live") or baseline_source in ("recording", "live")
     report = {
         "split": split,
         "corpus": str(app_root),
         "plan_source": plan_source,
-        "model_id": model_id if plan_source in ("recording", "live") else None,
+        "baseline_source": baseline_source,
+        "model_id": model_id if uses_model else None,
+        "prompt_id": PROMPT_ID,
+        "prompt_hash": hashlib.sha256(PROMPT_TEMPLATE.encode("utf-8")).hexdigest(),
         "run_id": run_id,
         "cost": {
             "usd_spent": round(budget.spent_usd, 6),
@@ -283,6 +318,7 @@ def run_pipeline(
         "results": results,
         "score": scored,
         "scanner_missed_tp": scanner_missed,
+        "llm_calls_log": str(calls_sink),
         "note": (
             "Alert units are scanner alerts matched to a labelled item. scanner_missed_tp are "
             "vulnerable items no alert covered (end-to-end recall gap), reported apart from triage."
@@ -290,6 +326,28 @@ def run_pipeline(
     }
     (out / "pipeline-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report
+
+
+def _build_cassette(jsonl_path: Path, cassette_path: Path) -> None:
+    """Assemble a {"responses": [...]} cassette from the JSONL, for later --recording replay."""
+    if not jsonl_path.exists():
+        return
+    responses = []
+    for line in jsonl_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line:
+            responses.append(json.loads(line))
+    cassette_path.write_text(
+        json.dumps({"responses": responses}, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def _record_call(call: Any, llm_calls: list[dict[str, Any]], sink: Path) -> None:
+    """Keep the LlmCall in memory and append it to the durable sink immediately (crash-safe)."""
+    row = call.model_dump(mode="json")
+    llm_calls.append(row)
+    with sink.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row) + "\n")
 
 
 def _obtain_plan(
@@ -301,6 +359,8 @@ def _obtain_plan(
     fixture_plans: Mapping[str, tuple[AttackPlan, str | None]],
     max_attempts: int,
     llm_calls: list[dict[str, Any]],
+    app_context: str,
+    calls_sink: Path,
 ) -> tuple[AttackPlan | None, int, str | None]:
     if plan_source == "file":
         pair = fixture_plans.get(item_id)
@@ -310,8 +370,8 @@ def _obtain_plan(
     assert adapter is not None
     last_err: str | None = None
     for attempt in range(1, max_attempts + 1):
-        plan, call = adapter.propose(item_id, klass.value, slice_text)
-        llm_calls.append(call.model_dump(mode="json"))
+        plan, call = adapter.propose(item_id, klass.value, slice_text, app_context)
+        _record_call(call, llm_calls, calls_sink)
         if plan is not None:
             return plan, attempt, None
         last_err = call.error
