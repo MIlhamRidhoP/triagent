@@ -146,13 +146,14 @@ def _verification(result_row: Mapping[str, Any], run_id: str, evidence_dir: Path
 def run_pipeline(
     sarif_path: str | Path,
     app_root: str | Path,
-    ground_truth: str | Path,
+    ground_truth: str | Path | None,
     out_dir: str | Path,
     *,
     plan_source: str,
     split: str,
     plans_file: str | Path | None = None,
     sentinels_file: str | Path | None = None,
+    sentinel: str | None = None,
     recording: str | Path | None = None,
     baseline_source: str = "none",
     baseline_recording: str | Path | None = None,
@@ -179,21 +180,29 @@ def run_pipeline(
     parsed = parse_sarif(Path(sarif_path), strip_prefixes=(strip_prefix,))
     log = AuditLog(out / "audit.jsonl")
     findings = normalize_findings(parsed.findings, log=log)
-    gt = load_ground_truth(ground_truth)
-    labels = {i.id: i.label.value for i in gt.items}
+    gt = load_ground_truth(ground_truth) if ground_truth is not None else None
+    labels = {i.id: i.label.value for i in gt.items} if gt is not None else {}
 
     live = [f for f in findings if f.duplicate_of is None]
     prepared = [(f, normalize_path(f.location.file)) for f in live]
-    assigned = _assign(gt.items, prepared, line_tolerance, strict=False)
+    assigned = _assign(gt.items, prepared, line_tolerance, strict=False) if gt is not None else {}
+
+    # finding.id -> the labelled item it matched. Used for the label and for fixture/sentinel
+    # lookup, which are keyed by item id in the hand-written plans file.
+    fid_to_item: dict[str, str] = {}
+    if gt is not None:
+        for item in gt.items:
+            for f in assigned[item.id]:
+                fid_to_item.setdefault(f.id, item.id)
 
     # Sentinels are harness config (a secret the model never sees), loaded even for model plans.
     sentinels: dict[str, str | None] = {}
     fixture_plans: dict[str, tuple[AttackPlan, str | None]] = {}
     sfile = sentinels_file or plans_file
     if sfile is not None:
-        for plan, sentinel in load_plans(sfile):
-            fixture_plans[plan.finding_id] = (plan, sentinel)
-            sentinels[plan.finding_id] = sentinel
+        for plan, sentinel_value in load_plans(sfile):
+            fixture_plans[plan.finding_id] = (plan, sentinel_value)
+            sentinels[plan.finding_id] = sentinel_value
 
     app_ctx = BENCHMARK_APP_CONTEXT if app_context is None else app_context
     calls_sink = out / "llm-calls.jsonl"
@@ -230,34 +239,36 @@ def run_pipeline(
         )
 
     run_id = uuid.uuid4().hex
-    results: list[dict[str, Any]] = []
+    scored_results: list[dict[str, Any]] = []  # labelled alert units (scored when GT is present)
+    unmatched_results: list[
+        dict[str, Any]
+    ] = []  # alerts with no matching label (listed, not scored)
     baseline: dict[str, bool] = {}
     llm_calls: list[dict[str, Any]] = []
-    units: list[tuple[str, AttackClass, str, Finding]] = []  # (item_id, class, slice, rep)
 
-    for item in gt.items:
-        hits = assigned[item.id]
-        if not hits:
-            continue  # scanner missed this item; reported separately, not an alert unit
-        rep = _representative(hits)
-        klass = classify(rep)
-        slice_text = _code_slice(
-            app_root, rep.location.file, rep.location.start_line, rep.location.end_line, window
-        )
-        if klass is None:
-            results.append(
-                {
-                    "finding_id": item.id,
-                    "attack_class": "unknown",
-                    "exploited": None,
-                    "evidence": "",
-                    "error": f"alert CWE {rep.cwe} outside the five MVP classes",
-                    "matched_alert": rep.id,
-                    "attempts": 0,
-                }
+    # Build alert units. A labelled unit is one per matched ground-truth item (its representative
+    # finding), keyed by the item id, and is scored exactly as before. Every live alert not matched
+    # to a label is its own unit keyed by the alert id: without ground truth these are all the
+    # units (status only, no score); with ground truth they are listed under unmatched_alerts.
+    # Each tuple is (unit_id, class, slice, rep, is_labeled).
+    units: list[tuple[str, AttackClass | None, str, Finding, bool]] = []
+    if gt is not None:
+        for item in gt.items:
+            hits = assigned[item.id]
+            if not hits:
+                continue  # scanner missed this item; reported separately, not an alert unit
+            rep = _representative(hits)
+            slice_text = _code_slice(
+                app_root, rep.location.file, rep.location.start_line, rep.location.end_line, window
             )
-            continue
-        units.append((item.id, klass, slice_text, rep))
+            units.append((item.id, classify(rep), slice_text, rep, True))
+    for f in live:
+        if f.id in fid_to_item:
+            continue  # already covered by its labelled item unit above
+        slice_text = _code_slice(
+            app_root, f.location.file, f.location.start_line, f.location.end_line, window
+        )
+        units.append((f.id, classify(f), slice_text, f, False))
 
     verifier_cm: Any
     if verifier is not None:
@@ -268,10 +279,24 @@ def run_pipeline(
         verifier_cm = SandboxVerifier(app_root, docker_dir)
 
     with verifier_cm as vr:
-        for item_id, klass, slice_text, rep in units:
+        for unit_id, klass, slice_text, rep, is_labeled in units:
+            bucket = scored_results if is_labeled else unmatched_results
+            if klass is None:
+                bucket.append(
+                    {
+                        "finding_id": unit_id,
+                        "attack_class": "unknown",
+                        "exploited": None,
+                        "evidence": "",
+                        "error": f"alert CWE {rep.cwe} outside the five MVP classes",
+                        "matched_alert": rep.id,
+                        "attempts": 0,
+                    }
+                )
+                continue
             plan, attempts, perr = _obtain_plan(
                 plan_source,
-                item_id,
+                unit_id,
                 klass,
                 slice_text,
                 adapter,
@@ -281,14 +306,14 @@ def run_pipeline(
                 app_ctx,
                 calls_sink,
             )
-            if opinion is not None:
-                verdict, call = opinion.judge(item_id, klass.value, slice_text, app_ctx)
+            if is_labeled and opinion is not None:
+                verdict, call = opinion.judge(unit_id, klass.value, slice_text, app_ctx)
                 _record_call(call, llm_calls, calls_sink)
-                baseline[item_id] = verdict in POSITIVE if verdict is not None else False
+                baseline[unit_id] = verdict in POSITIVE if verdict is not None else False
             if plan is None:
-                results.append(
+                bucket.append(
                     {
-                        "finding_id": item_id,
+                        "finding_id": unit_id,
                         "attack_class": klass.value,
                         "exploited": None,
                         "evidence": "",
@@ -298,19 +323,29 @@ def run_pipeline(
                     }
                 )
                 continue
-            row = vr.verify(plan, sentinel=sentinels.get(item_id))
-            row["finding_id"] = item_id
+            row = vr.verify(plan, sentinel=sentinels.get(unit_id) or sentinel)
+            row["finding_id"] = unit_id
             row["matched_alert"] = rep.id
             row["attempts"] = attempts
-            results.append(row)
+            bucket.append(row)
 
-    for row in results:
+    for row in (*scored_results, *unmatched_results):
         row["verification"] = _verification(row, run_id, out / "evidence").model_dump(mode="json")
 
-    scored = score(
-        results, {r["finding_id"]: labels[r["finding_id"]] for r in results}, baseline or None
-    )
-    scanner_missed = sorted(i.id for i in gt.items if i.label is Label.TP and not assigned[i.id])
+    if gt is not None:
+        scored = score(
+            scored_results,
+            {r["finding_id"]: labels[r["finding_id"]] for r in scored_results},
+            baseline or None,
+        )
+        scanner_missed = sorted(
+            i.id for i in gt.items if i.label is Label.TP and not assigned[i.id]
+        )
+        primary, extra = scored_results, unmatched_results
+    else:
+        scored = None
+        scanner_missed = []
+        primary, extra = unmatched_results, []
     _build_cassette(out / "plan-calls.jsonl", out / "plan-cassette.json")
     _build_cassette(out / "opinion-calls.jsonl", out / "opinion-cassette.json")
     uses_model = plan_source in ("recording", "live") or baseline_source in ("recording", "live")
@@ -328,14 +363,19 @@ def run_pipeline(
             "budget_usd": budget_usd,
             "calls": len(llm_calls),
         },
-        "alert_units": len(results),
-        "results": results,
+        "has_ground_truth": gt is not None,
+        "alert_units": len(primary),
+        "results": primary,
+        "unmatched_alerts": extra,
         "score": scored,
         "scanner_missed_tp": scanner_missed,
         "llm_calls_log": str(calls_sink),
         "note": (
-            "Alert units are scanner alerts matched to a labelled item. scanner_missed_tp are "
-            "vulnerable items no alert covered (end-to-end recall gap), reported apart from triage."
+            "With ground truth, alert units are scanner alerts matched to a labelled item and "
+            "scored; alerts matching no label are listed under unmatched_alerts, not dropped and "
+            "not scored; scanner_missed_tp are vulnerable items no alert covered. Without ground "
+            "truth, every unique alert is a unit with a status (exploitable, not_reproduced or "
+            "not_attempted) and there is no score."
         ),
     }
     (out / "pipeline-report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -398,23 +438,44 @@ def summarize(report: Mapping[str, Any]) -> list[str]:
     """One line per alert unit plus a count line, for the CLI."""
     out = []
     verdicts = {True: "exploitable", False: "not_reproduced", None: "not_attempted"}
-    for r in report["results"]:
-        out.append(
+
+    def _line(r: Mapping[str, Any]) -> str:
+        return (
             f"{r['finding_id']:<8} {r['attack_class']:<18} {verdicts[r['exploited']]:<15} "
             f"{(r.get('evidence') or r.get('error') or '')[:60]}"
         )
-    c = report["score"]["counts"]
+
+    for r in report["results"]:
+        out.append(_line(r))
+    for r in report.get("unmatched_alerts", []):
+        out.append("unmatched " + _line(r))
+
+    scored = report.get("score")
+    if scored is None:
+        # No ground truth: statuses only, no score.
+        counts: dict[str, int] = {"exploitable": 0, "not_reproduced": 0, "not_attempted": 0}
+        for r in report["results"]:
+            counts[verdicts[r["exploited"]]] += 1
+        out.append(
+            f"[{report['split']}] alerts={report['alert_units']} "
+            f"exploitable={counts['exploitable']} not_reproduced={counts['not_reproduced']} "
+            f"not_attempted={counts['not_attempted']} (no ground truth, no score)"
+        )
+        return out
+
+    c = scored["counts"]
     out.append(
         f"[{report['split']}] units={report['alert_units']} tp={c['tp']} fp={c['fp']} "
         f"tn={c['tn']} fn={c['fn']} errors={c['errors']}; scanner missed "
-        f"{len(report['scanner_missed_tp'])} vulnerable item(s)"
+        f"{len(report['scanner_missed_tp'])} vulnerable item(s); "
+        f"{len(report.get('unmatched_alerts', []))} unmatched alert(s)"
     )
-    acc = report["score"]["accuracy"]
+    acc = scored["accuracy"]
     if acc["point"] is not None:
         out.append(
             f"verifier accuracy {acc['point']:.3f} (Wilson {acc['low']:.3f}-{acc['high']:.3f})"
         )
-    mc = report["score"].get("mcnemar_vs_baseline")
+    mc = scored.get("mcnemar_vs_baseline")
     if mc is not None:
         out.append(
             f"vs opinion baseline (McNemar): verifier_only={mc['verifier_only']} "

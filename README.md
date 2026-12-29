@@ -73,8 +73,14 @@ A target app works end to end only when it matches what they assume:
   resolves `{{TOKEN:alice}}` by logging in and substituting a real bearer token. An app with a
   different login shape needs a change to [`run-plan.js`](benchmark/verify/run-plan.js).
 - **Sentinel (path traversal only).** The oracle needs one secret string that lives outside the
-  public directory. Give it with `--sentinels <file>`; the hand-written plans file carries one per
-  item.
+  public directory. Give it with `--sentinels <file>` (the hand-written plans file carries one per
+  item), or, when there is no labelled plans file, pass a single `--sentinel <value>` that the
+  pipeline applies to every path-traversal unit.
+- **Ground truth is optional.** With `--ground-truth <file>` the pipeline scores each matched alert
+  and lists alerts that match no label under `unmatched_alerts` (they are verified, not dropped,
+  not scored). Omit `--ground-truth` to triage an app with no labels at all: every unique alert
+  after dedup becomes a unit keyed by its alert id and gets a status (`exploitable`,
+  `not_reproduced` or `not_attempted`), with no score.
 
 An arbitrary Express app is **not** supported yet: a different port, start command, login flow, or
 project layout will not run until the executor and the runner are generalized (tracked in

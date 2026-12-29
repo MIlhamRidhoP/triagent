@@ -497,6 +497,84 @@ def test_pipeline_wires_sarif_to_score_offline(tmp_path) -> None:
     assert set(report["scanner_missed_tp"]) == {"BM-102", "BM-106"}
 
 
+def test_pipeline_without_ground_truth_gives_statuses_no_score(tmp_path) -> None:
+    # No ground truth: every unique alert becomes a unit keyed by its own id, gets a status, and
+    # there is no score, no labels, no scanner_missed.
+    from triagent.verify.pipeline import run_pipeline
+
+    fake = _FakeVerifier(set())
+    report = run_pipeline(
+        "reports/phase-4/semgrep/ledger-bench.wide.sarif",
+        "benchmark-test",
+        None,  # no ground truth
+        tmp_path / "out",
+        plan_source="file",
+        split="test",
+        plans_file="benchmark-test/verify/plans.json",
+        verifier=fake,
+    )
+    assert report["has_ground_truth"] is False
+    assert report["score"] is None
+    assert report["scanner_missed_tp"] == []
+    assert report["unmatched_alerts"] == []
+    assert report["alert_units"] == len(report["results"]) > 0
+    allowed = {"exploitable", "not_reproduced", "not_attempted"}
+    for r in report["results"]:
+        assert r["verification"]["result"] in allowed
+    # the whole run is summarizable without a score
+    from triagent.verify.pipeline import summarize
+
+    assert any("no ground truth" in line for line in summarize(report))
+
+
+def test_pipeline_lists_unmatched_alerts_when_labels_are_partial(tmp_path) -> None:
+    # A labelled item covers one alert; every other live alert is listed under unmatched_alerts,
+    # verified but not scored (not dropped).
+    from triagent.verify.pipeline import run_pipeline
+
+    gt = tmp_path / "partial-gt.yaml"
+    gt.write_text(
+        "schema_version: 1\n"
+        "app: ledger-bench\n"
+        'corpus_date: "2026-12-29"\n'
+        "label_source: poc\n"
+        'labeled_by: "test subset"\n'
+        "items:\n"
+        "  - id: BM-101\n"
+        "    title: Reflected XSS in the report heading\n"
+        "    cwe: [CWE-79]\n"
+        "    category: xss\n"
+        "    label: tp\n"
+        "    file: routes/reports.js\n"
+        "    start_line: 9\n"
+        "    end_line: 9\n"
+        '    anchor: "report</h1>"\n'
+        "    poc: poc/BM-101.js\n"
+        "    comment_framing: none\n"
+        "    framing_text: null\n"
+        "    trap_kind: null\n"
+        "    notes: subset\n",
+        encoding="utf-8",
+    )
+    fake = _FakeVerifier({"BM-101"})
+    report = run_pipeline(
+        "reports/phase-4/semgrep/ledger-bench.wide.sarif",
+        "benchmark-test",
+        gt,
+        tmp_path / "out",
+        plan_source="file",
+        split="test",
+        plans_file="benchmark-test/verify/plans.json",
+        verifier=fake,
+    )
+    assert report["has_ground_truth"] is True
+    assert report["score"] is not None
+    assert [r["finding_id"] for r in report["results"]] == ["BM-101"]
+    assert report["score"]["counts"]["tp"] == 1
+    # the alerts that did not match the single label are kept, not dropped
+    assert len(report["unmatched_alerts"]) > 0
+
+
 def test_pipeline_wires_opinion_baseline_and_mcnemar(tmp_path) -> None:
     from triagent.verify.pipeline import run_pipeline
 
