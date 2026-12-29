@@ -20,6 +20,7 @@ import pytest
 
 from triagent.benchmark.groundtruth import GroundTruth
 from triagent.eval import EvalError, run_recorded, score
+from triagent.eval.metrics import normalize_path
 from triagent.models import Finding
 
 
@@ -322,3 +323,19 @@ def test_unknown_meta_keys_are_dropped_and_never_written(tmp_path: Path) -> None
     assert "sk-test-LEAKVALUE" not in text
     assert report["metadata"]["dropped_meta_keys"] == ["api_key"]
     assert report["metadata"]["recorded_at"] == "2026-10-26T00:00:00Z"
+
+
+@pytest.mark.parametrize(
+    ("path", "prefix", "expected"),
+    [
+        ("benchmark/app/routes/x.js", "benchmark/app", "routes/x.js"),
+        ("benchmark/app/routes/x.js", "benchmark/app/", "routes/x.js"),
+        ("benchmark/application/x.js", "benchmark/app", "benchmark/application/x.js"),
+        ("./benchmark\\app\\x.js", "./benchmark/app", "x.js"),
+        ("/src/routes/x.js", "/src", "routes/x.js"),
+        ("/srcs/x.js", "/src", "/srcs/x.js"),
+        ("x.js", "/", "x.js"),
+    ],
+)
+def test_strip_prefix_matches_whole_segments(path: str, prefix: str, expected: str) -> None:
+    assert normalize_path(path, (prefix,)) == expected

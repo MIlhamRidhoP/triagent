@@ -52,7 +52,9 @@ def normalize_path(p: str, strip_prefixes: Sequence[str] = ()) -> str:
         pre = prefix.replace("\\", "/")
         while pre.startswith("./"):
             pre = pre[2:]
-        if pre and p.startswith(pre):
+        pre = pre.rstrip("/")
+        # Match whole path segments only: "benchmark/app" must not eat "benchmark/application".
+        if pre and p.startswith(pre + "/"):
             return p[len(pre) :].lstrip("/")
     return p
 
