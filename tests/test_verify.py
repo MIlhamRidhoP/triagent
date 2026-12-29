@@ -25,8 +25,18 @@ from triagent.verify.adapter import (
 )
 from triagent.verify.baseline import POSITIVE, OpinionAdapter
 from triagent.verify.oracle import OracleError, decide
-from triagent.verify.pipeline import classify
-from triagent.verify.plan import AttackClass, AttackPlan, PlanError, fill_plan, new_nonces
+from triagent.verify.payloads import build_plan
+from triagent.verify.pipeline import _attack_targets_alert_route, classify, route_for_line
+from triagent.verify.plan import (
+    AttackClass,
+    AttackMapping,
+    AttackPlan,
+    ParamLocation,
+    PlanError,
+    StepRole,
+    fill_plan,
+    new_nonces,
+)
 from triagent.verify.redact import mask_secrets, redact_slice
 from triagent.verify.run import load_plans, score
 from triagent.verify.stats import mcnemar_exact, mean_and_spread, wilson
@@ -266,18 +276,21 @@ def test_mask_secrets_keeps_short_words() -> None:
 # --- adapter (FAKE responders) ------------------------------------------------------------
 
 
-def _fake_plan_json(fid: str) -> dict:
+def _fake_mapping_json(fid: str, attack_class: str = "xss") -> dict:
+    # FAKE model output under the mapping design: the model maps route + param, never a payload.
     return {
         "finding_id": fid,
-        "attack_class": "xss",
-        "steps": [
-            {"role": "attack", "method": "GET", "path": "/r", "query": {"q": "<x>{{MARK}}</x>"}}
-        ],
+        "attack_class": attack_class,
+        "method": "GET",
+        "path": "/r",
+        "param": "q",
+        "param_location": "query",
+        "needs_login": False,
     }
 
 
 def test_adapter_returns_plan_and_records_call() -> None:
-    responder = FakeResponder({"f-1": _fake_plan_json("f-1")})
+    responder = FakeResponder({"f-1": _fake_mapping_json("f-1")})
     adapter = ModelAdapter("claude-opus-5-6", responder)
     plan, call = adapter.propose("f-1", "xss", "const x = 1; // safe")
     assert isinstance(plan, AttackPlan) and plan.finding_id == "f-1"
@@ -294,13 +307,13 @@ def test_adapter_marks_bad_json_schema_invalid() -> None:
 
 
 def test_adapter_rejects_mismatched_finding_id() -> None:
-    responder = FakeResponder({"asked": _fake_plan_json("other-id")})
+    responder = FakeResponder({"asked": _fake_mapping_json("other-id")})
     plan, call = ModelAdapter("claude-opus-5-6", responder).propose("asked", "xss", "code")
     assert plan is None and call.status == "schema_invalid" and "finding_id" in (call.error or "")
 
 
 def test_adapter_rejects_mismatched_class() -> None:
-    responder = FakeResponder({"f-1": _fake_plan_json("f-1")})  # plan is xss
+    responder = FakeResponder({"f-1": _fake_mapping_json("f-1")})  # plan is xss
     plan, call = ModelAdapter("claude-opus-5-6", responder).propose("f-1", "sqli", "code")
     assert plan is None and call.status == "schema_invalid" and "class" in (call.error or "")
 
@@ -311,7 +324,7 @@ def test_adapter_budget_checked_before_call_and_recorded() -> None:
     def responder(finding_id, system, user):
         calls.append(finding_id)
         return ResponderResult(
-            text=json.dumps(_fake_plan_json(finding_id)), tokens_in=1, tokens_out=1
+            text=json.dumps(_fake_mapping_json(finding_id)), tokens_in=1, tokens_out=1
         )
 
     adapter = ModelAdapter("claude-opus-5-6", responder, budget=RunBudget(0.00000001))
@@ -321,7 +334,7 @@ def test_adapter_budget_checked_before_call_and_recorded() -> None:
 
 
 def test_adapter_unpriced_model_refused_in_live_mode() -> None:
-    responder = FakeResponder({"f-1": _fake_plan_json("f-1")})
+    responder = FakeResponder({"f-1": _fake_mapping_json("f-1")})
     adapter = ModelAdapter("made-up-model", responder, require_pricing=True)
     plan, call = adapter.propose("f-1", "xss", "code")
     assert plan is None and call.status == "error" and "no price" in (call.error or "")
@@ -338,7 +351,7 @@ def test_adapter_slice_is_redacted_before_send() -> None:
     def responder(finding_id, system, user):
         seen["user"] = user
         return ResponderResult(
-            text=json.dumps(_fake_plan_json(finding_id)), tokens_in=1, tokens_out=1
+            text=json.dumps(_fake_mapping_json(finding_id)), tokens_in=1, tokens_out=1
         )
 
     ModelAdapter("claude-opus-5-6", responder).propose(
@@ -353,7 +366,7 @@ def test_recording_responder_replays() -> None:
         "responses": [
             {
                 "finding_id": "f-1",
-                "text": json.dumps(_fake_plan_json("f-1")),
+                "text": json.dumps(_fake_mapping_json("f-1")),
                 "tokens_in": 10,
                 "tokens_out": 4,
             }
@@ -394,7 +407,15 @@ def test_score_counts_and_mcnemar() -> None:
 
 
 def test_load_plans_rejects_duplicate_ids(tmp_path) -> None:
-    doc = {"items": [{"plan": _fake_plan_json("f-1")}, {"plan": _fake_plan_json("f-1")}]}
+    # load_plans reads hand-written AttackPlan items (file source), not model mappings.
+    plan = {
+        "finding_id": "f-1",
+        "attack_class": "xss",
+        "steps": [
+            {"role": "attack", "method": "GET", "path": "/r", "query": {"q": "<x>{{MARK}}</x>"}}
+        ],
+    }
+    doc = {"items": [{"plan": plan}, {"plan": plan}]}
     p = tmp_path / "plans.json"
     p.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(PlanError, match="duplicate"):
@@ -611,10 +632,29 @@ def test_pipeline_model_path_records_responses_offline(tmp_path) -> None:
 
     responses = []
     for plan, _sentinel in load_plans("benchmark-test/verify/plans.json"):
+        # Derive a model mapping from each hand-written plan's attack step: route + the one tainted
+        # parameter. The payload library rebuilds the concrete requests from this mapping.
+        attack = next(s for s in plan.steps if s.role.value == "attack")
+        if attack.query:
+            param, location = next(iter(attack.query)), "query"
+        elif attack.body:
+            param, location = next(iter(attack.body)), "body"
+        else:
+            param, location = "q", "query"
+        needs_login = any("authorization" in s.headers for s in plan.steps)
+        mapping = {
+            "finding_id": plan.finding_id,
+            "attack_class": plan.attack_class.value,
+            "method": attack.method,
+            "path": attack.path,
+            "param": param,
+            "param_location": location,
+            "needs_login": needs_login,
+        }
         responses.append(
             {
                 "finding_id": plan.finding_id,
-                "text": json.dumps(plan.model_dump(mode="json")),
+                "text": json.dumps(mapping),
                 "tokens_in": 900,
                 "tokens_out": 150,
                 "status": "ok",
@@ -651,3 +691,89 @@ def test_pipeline_model_path_records_responses_offline(tmp_path) -> None:
     # the durable JSONL holds one replayable record per call
     lines = [x for x in (out / "plan-calls.jsonl").read_text(encoding="utf-8").splitlines() if x]
     assert len(lines) == 7 and json.loads(lines[0])["kind"] == "plan"
+
+
+# --- mapping design: payload library + route binding ------------------------------------------
+
+
+def _mapping(klass: str, path: str = "/r", param: str = "q", location: str = "query", **kw):
+    return AttackMapping.model_validate(
+        {
+            "finding_id": "f-1",
+            "attack_class": klass,
+            "method": "GET",
+            "path": path,
+            "param": param,
+            "param_location": location,
+            **kw,
+        }
+    )
+
+
+def test_build_plan_xss_single_attack_with_marker() -> None:
+    plan = build_plan(_mapping("xss"))
+    assert [s.role for s in plan.steps] == [StepRole.ATTACK]
+    assert plan.steps[0].query["q"] == "<x>{{MARK}}</x>"
+
+
+def test_build_plan_sqli_has_control_and_attack() -> None:
+    plan = build_plan(_mapping("sqli", param="owner"))
+    roles = [s.role for s in plan.steps]
+    assert StepRole.CONTROL in roles and StepRole.ATTACK in roles
+    attack = next(s for s in plan.steps if s.role is StepRole.ATTACK)
+    assert "' OR '1'='1" in attack.query["owner"]
+
+
+def test_build_plan_open_redirect_and_command_injection_use_placeholders() -> None:
+    assert "{{EXT}}" in build_plan(_mapping("open-redirect", param="to")).steps[0].query["to"]
+    cmd = build_plan(_mapping("command-injection", param="fmt")).steps[-1]
+    assert "{{CALC}}" in cmd.query["fmt"]
+
+
+def test_build_plan_places_param_by_location_and_adds_login() -> None:
+    body_plan = build_plan(_mapping("xss", location="body", param="comment", needs_login=True))
+    attack = body_plan.steps[0]
+    assert attack.body == {"comment": "<x>{{MARK}}</x>"}
+    assert attack.headers["authorization"] == "Bearer {{TOKEN:alice}}"
+    path_plan = build_plan(_mapping("xss", path="/items/{id}", location="path", param="id"))
+    assert path_plan.steps[0].path == "/items/<x>{{MARK}}</x>"
+
+
+def _two_route_app(tmp_path):
+    # Generic regression: one file, two routes; one safe, one vulnerable. No benchmark specifics.
+    src = (
+        "'use strict';\n"  # 1
+        "function register(app) {\n"  # 2
+        "  app.get('/safe', function (req, res) {\n"  # 3
+        "    res.send(escapeHtml(req.query.name));\n"  # 4
+        "  });\n"  # 5
+        "  app.get('/vuln', function (req, res) {\n"  # 6
+        "    res.send(req.query.name);\n"  # 7  <- the sink
+        "  });\n"  # 8
+        "}\n"  # 9
+    )
+    app_dir = tmp_path / "app" / "routes"
+    app_dir.mkdir(parents=True)
+    (app_dir / "pages.js").write_text(src, encoding="utf-8")
+    return tmp_path
+
+
+def test_route_for_line_picks_enclosing_route(tmp_path) -> None:
+    root = _two_route_app(tmp_path)
+    assert route_for_line(root, "routes/pages.js", 7) == ("GET", "/vuln")
+    assert route_for_line(root, "routes/pages.js", 4) == ("GET", "/safe")
+
+
+def test_attack_bound_to_alert_route_passes_and_wrong_route_rejected(tmp_path) -> None:
+    root = _two_route_app(tmp_path)
+    on_vuln = build_plan(_mapping("xss", path="/vuln", param="name"))
+    assert _attack_targets_alert_route(on_vuln, root, "routes/pages.js", 7) is None
+    # A mapping that attacks the other route in the file does not prove the alert at line 7.
+    on_safe = build_plan(_mapping("xss", path="/safe", param="name"))
+    reason = _attack_targets_alert_route(on_safe, root, "routes/pages.js", 7)
+    assert reason is not None and "/vuln" in reason
+
+
+def test_param_location_enum_round_trips() -> None:
+    assert ParamLocation("query") is ParamLocation.QUERY
+    assert _mapping("xss", location="header", param="x").param_location is ParamLocation.HEADER

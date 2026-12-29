@@ -42,6 +42,32 @@ class StepRole(StrEnum):
     ATTACK = "attack"  # the request that should trigger the weakness
 
 
+class ParamLocation(StrEnum):
+    QUERY = "query"
+    BODY = "body"
+    HEADER = "header"
+    PATH = "path"  # the value is substituted into the route path at a "{param}" marker
+
+
+class AttackMapping(Strict):
+    """What the model is asked for under the mapping design: where the tainted input enters.
+
+    The model only maps the alert to its route and the parameter that reaches the sink; it writes no
+    payload and no attack value. The deterministic payload library (``payloads.py``) turns this
+    mapping into a concrete ``AttackPlan`` using harness nonces, so the attack content is ours and
+    never the model's.
+    """
+
+    finding_id: str = Field(min_length=1)
+    attack_class: AttackClass
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
+    path: Annotated[str, StringConstraints(min_length=1, pattern=r"^/")]
+    param: str = Field(min_length=1)
+    param_location: ParamLocation
+    needs_login: bool = False
+    note: str = ""
+
+
 class HttpStep(Strict):
     role: StepRole
     method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
