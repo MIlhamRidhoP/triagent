@@ -27,6 +27,7 @@ from triagent.ingest.sarif import parse_sarif
 from triagent.models import Finding, Verification, VerificationResult
 from triagent.normalize import normalize_findings
 from triagent.verify.adapter import (
+    LIVE_MAX_TOKENS,
     PROMPT_ID,
     PROMPT_TEMPLATE,
     FakeResponder,
@@ -112,9 +113,15 @@ def _make_plan_adapter(
         if recording is None:
             raise VerifyError("plan source 'recording' needs --recording")
         responder = RecordingResponder.from_file(str(recording))
-        return ModelAdapter(model_id, responder, budget=budget)
+        return ModelAdapter(model_id, responder, budget=budget, max_output_tokens=LIVE_MAX_TOKENS)
     if plan_source == "live":
-        return ModelAdapter(model_id, LiveResponder(model_id), budget=budget, require_pricing=True)
+        return ModelAdapter(
+            model_id,
+            LiveResponder(model_id),
+            budget=budget,
+            require_pricing=True,
+            max_output_tokens=LIVE_MAX_TOKENS,
+        )
     if plan_source == "fake":  # offline tests only
         return ModelAdapter(model_id, FakeResponder({}), budget=budget)
     raise VerifyError(f"unknown plan source {plan_source!r}")
@@ -202,11 +209,18 @@ def run_pipeline(
         if baseline_recording is None:
             raise VerifyError("baseline source 'recording' needs --baseline-recording")
         opinion = OpinionAdapter(
-            model_id, RecordingResponder.from_file(str(baseline_recording)), budget=budget
+            model_id,
+            RecordingResponder.from_file(str(baseline_recording)),
+            budget=budget,
+            max_output_tokens=LIVE_MAX_TOKENS,
         )
     elif baseline_source == "live":
         opinion = OpinionAdapter(
-            model_id, LiveResponder(model_id), budget=budget, require_pricing=True
+            model_id,
+            LiveResponder(model_id),
+            budget=budget,
+            require_pricing=True,
+            max_output_tokens=LIVE_MAX_TOKENS,
         )
     elif baseline_source != "none":
         raise VerifyError(f"unknown baseline source {baseline_source!r}")
@@ -375,8 +389,8 @@ def _obtain_plan(
         if plan is not None:
             return plan, attempt, None
         last_err = call.error
-        if call.params.get("refused"):
-            break  # budget/pricing refusal will not improve on retry
+        if call.params.get("refused") or call.params.get("no_retry"):
+            break  # budget/pricing refusal, model refusal or max_tokens: a retry will not help
     return None, max_attempts, last_err
 
 

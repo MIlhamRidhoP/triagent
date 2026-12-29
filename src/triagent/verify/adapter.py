@@ -74,12 +74,21 @@ class BudgetError(Exception):
     """The call would cost more than the configured per-invocation budget."""
 
 
+# A live run uses a high max_tokens because thinking is always on in the Opus 5.x family and counts
+# against this ceiling, so a smaller value truncates the answer. The same value is the worst-case
+# cost estimate for both the plan adapter and the opinion baseline.
+LIVE_MAX_TOKENS = 16000
+LIVE_EFFORT = "medium"
+
+
 class ResponderResult(Strict):
     text: str
     tokens_in: int
     tokens_out: int
-    status: Literal["ok", "error", "timeout", "schema_invalid"] = "ok"
+    status: Literal["ok", "error", "timeout", "schema_invalid", "refusal", "max_tokens"] = "ok"
     error: str | None = None
+    stop_reason: str | None = None
+    stop_details: str | None = None
 
 
 Responder = Callable[[str, str, str], ResponderResult]
@@ -138,6 +147,8 @@ class RecordingResponder:
             tokens_out=int(rec.get("tokens_out", 0)),
             status=rec.get("status", "ok"),
             error=rec.get("error"),
+            stop_reason=rec.get("stop_reason"),
+            stop_details=rec.get("stop_details"),
         )
 
 
@@ -166,6 +177,8 @@ class TeeResponder:
             "status": res.status,
             "error": res.error,
         }
+        record["stop_reason"] = res.stop_reason
+        record["stop_details"] = res.stop_details
         with open(self.sink_path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record) + "\n")
         return res
@@ -174,34 +187,54 @@ class TeeResponder:
 class LiveResponder:
     """Real paid call to Anthropic. Never runs in tests (refuses when TRIAGENT_OFFLINE is set)."""
 
-    def __init__(self, model_id: str, *, max_tokens: int = 2000):
+    def __init__(
+        self, model_id: str, *, max_tokens: int = LIVE_MAX_TOKENS, effort: str = LIVE_EFFORT
+    ):
         self.model_id = model_id
         self.max_tokens = max_tokens
+        self.effort = effort
 
     def __call__(self, finding_id: str, system: str, user: str) -> ResponderResult:
         if os.environ.get("TRIAGENT_OFFLINE"):
             raise AdapterError("refusing a live model call while TRIAGENT_OFFLINE is set (I-10)")
         import anthropic  # lazy: only the paid path imports the SDK
 
-        client = anthropic.Anthropic()
-        t0 = time.monotonic()
+        # max_retries=0: the SDK must not silently retry, because retries would spend budget the
+        # whole-run cap never saw.
+        client = anthropic.Anthropic(max_retries=0)
         try:
             msg = client.messages.create(
                 model=self.model_id,
                 max_tokens=self.max_tokens,
+                output_config={"effort": self.effort},
                 system=system,
                 messages=[{"role": "user", "content": user}],
             )
-        except Exception as exc:  # noqa: BLE001 - recorded as a failed call
+        except anthropic.AuthenticationError as exc:
+            # A bad or missing key will fail every call; stop the run now instead of burning turns.
+            raise AdapterError(f"authentication failed: {str(exc)[:160]}") from exc
+        except Exception as exc:  # noqa: BLE001 - any other API/network error is a recorded failure
             return ResponderResult(
                 text="", tokens_in=0, tokens_out=0, status="error", error=str(exc)[:200]
             )
-        _ = time.monotonic() - t0
+        stop_reason = getattr(msg, "stop_reason", None)
+        details = getattr(msg, "stop_details", None)
+        stop_details = getattr(details, "category", None) or getattr(details, "type", None)
+        if stop_reason == "refusal":
+            status: Any = "refusal"
+        elif stop_reason == "max_tokens":
+            status = "max_tokens"
+        else:
+            status = "ok"
         text = "".join(getattr(b, "text", "") for b in msg.content)
         return ResponderResult(
             text=text,
             tokens_in=msg.usage.input_tokens,
             tokens_out=msg.usage.output_tokens,
+            status=status,
+            error=None if status == "ok" else f"stop_reason={stop_reason}",
+            stop_reason=stop_reason,
+            stop_details=str(stop_details) if stop_details is not None else None,
         )
 
 
@@ -324,18 +357,36 @@ class ModelAdapter:
                     )
             except (AdapterError, PlanError, ValueError, json.JSONDecodeError) as exc:
                 plan, status, error = None, "schema_invalid", str(exc)[:200]
+        # A refusal or a max_tokens cutoff keeps its own clear status (never schema_invalid) and is
+        # not retried: the same prompt on the same model gives the same outcome, and we do not
+        # reword the prompt to dodge a refusal.
+        params: dict[str, Any] = {
+            "max_output_tokens": self.max_output_tokens,
+            "unpriced": unpriced,
+            "stop_reason": res.stop_reason,
+        }
+        if res.stop_details is not None:
+            params["stop_details"] = res.stop_details
+        if status in ("refusal", "max_tokens"):
+            params["no_retry"] = True
+            params["reason"] = status
+            if not error:
+                error = f"stop_reason={res.stop_reason}"
+        # LlmCall.status is a fixed set (I-06); refusal / max_tokens are recorded as error, with the
+        # precise reason kept in params and in error.
+        call_status = status if status in ("ok", "error", "timeout", "schema_invalid") else "error"
         call = LlmCall(
             call_id=uuid.uuid4().hex,
             model_id=self.model_id,
             called_at=datetime.now(UTC),
-            params={"max_output_tokens": self.max_output_tokens, "unpriced": unpriced},
+            params=params,
             prompt_id=self.prompt_id,
             prompt_hash=self.prompt_hash,
             tokens_in=res.tokens_in,
             tokens_out=res.tokens_out,
             cost_usd=cost,
             latency_ms=latency_ms,
-            status=status,
+            status=call_status,
             error=error,
         )
         return plan, call

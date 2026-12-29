@@ -60,22 +60,33 @@ class OpinionAdapter:
         error: str | None,
         cost: float,
         latency_ms: float,
+        stop_reason: str | None = None,
+        stop_details: str | None = None,
     ) -> LlmCall:
+        params: dict[str, object] = {
+            "max_output_tokens": self.max_output_tokens,
+            "unpriced": self.model_id not in PRICES,
+            "stop_reason": stop_reason,
+        }
+        if stop_details is not None:
+            params["stop_details"] = stop_details
+        if status in ("refusal", "max_tokens"):
+            params["no_retry"] = True
+            params["reason"] = status
+        # LlmCall.status is a fixed set (I-06); record refusal / max_tokens as error.
+        call_status = status if status in ("ok", "error", "timeout", "schema_invalid") else "error"
         return LlmCall(
             call_id=uuid.uuid4().hex,
             model_id=self.model_id,
             called_at=datetime.now(UTC),
-            params={
-                "max_output_tokens": self.max_output_tokens,
-                "unpriced": self.model_id not in PRICES,
-            },
+            params=params,
             prompt_id=OPINION_PROMPT_ID,
             prompt_hash=self.prompt_hash,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             cost_usd=cost,
             latency_ms=latency_ms,
-            status=status,  # type: ignore[arg-type]
+            status=call_status,  # type: ignore[arg-type]
             error=error,
         )
 
@@ -119,6 +130,8 @@ class OpinionAdapter:
                 verdict = _parse_verdict(res.text)
             except (ValueError, json.JSONDecodeError) as exc:
                 status, error = "schema_invalid", str(exc)[:200]
+        elif status in ("refusal", "max_tokens") and not error:
+            error = f"stop_reason={res.stop_reason}"
         return verdict, self._call(
             tokens_in=res.tokens_in,
             tokens_out=res.tokens_out,
@@ -126,6 +139,8 @@ class OpinionAdapter:
             error=error,
             cost=cost,
             latency_ms=latency_ms,
+            stop_reason=res.stop_reason,
+            stop_details=res.stop_details,
         )
 
 
