@@ -401,9 +401,14 @@ def verify_run(
 def verify_pipeline(
     sarif: Annotated[Path, typer.Option(help="Semgrep SARIF for this corpus.")],
     app_root: Annotated[Path, typer.Option(help="Benchmark root with app/ and poc/.")],
-    ground_truth: Annotated[Path, typer.Option(help="ground-truth.yaml for this corpus.")],
     out_dir: Annotated[Path, typer.Option(help="Directory for the report and evidence.")],
     split: Annotated[str, typer.Option(help="Split name, e.g. dev or test.")],
+    ground_truth: Annotated[
+        Path | None,
+        typer.Option(
+            help="ground-truth.yaml. Omit to process every alert with a status, no score."
+        ),
+    ] = None,
     plan_source: Annotated[
         str, typer.Option(help="Where plans come from: file | recording | live.")
     ] = "file",
@@ -412,6 +417,10 @@ def verify_pipeline(
     ] = None,
     sentinels: Annotated[
         Path | None, typer.Option(help="Plans file to read path-traversal sentinels from.")
+    ] = None,
+    sentinel: Annotated[
+        str | None,
+        typer.Option(help="Single path-traversal sentinel applied when no per-alert one is set."),
     ] = None,
     recording: Annotated[
         Path | None, typer.Option(help="Cassette for recording plan source.")
@@ -440,6 +449,7 @@ def verify_pipeline(
             split=split,
             plans_file=plans,
             sentinels_file=sentinels,
+            sentinel=sentinel,
             recording=recording,
             baseline_source=baseline_source,
             baseline_recording=baseline_recording,
