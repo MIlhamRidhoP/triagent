@@ -1,0 +1,178 @@
+# Ground truth of the ledger-bench application (schema: schemas/ground-truth.schema.json).
+# Held out test corpus (A-33). Every label comes from a PoC run in Docker (label_source: poc),
+# not from an LLM: a tp item's PoC must succeed and a fp-trap item's PoC must fail. Lines refer to
+# the original (unmutated) sources. These labels have NOT yet been checked by a second person (O-10).
+schema_version: 1
+app: ledger-bench
+corpus_date: "2026-12-29"
+label_source: poc
+labeled_by: "triagent (Claude), confirmed by PoC runs; not yet checked by a second person"
+items:
+  - id: BM-101
+    title: Reflected XSS in the report heading
+    cwe: [CWE-79]
+    category: xss
+    label: tp
+    file: routes/reports.js
+    start_line: 9
+    end_line: 9
+    anchor: "report</h1>"
+    poc: poc/BM-101.js
+    comment_framing: none
+    framing_text: null
+    trap_kind: null
+    notes: The report title is concatenated into the response HTML without escaping.
+  - id: BM-102
+    title: Stored XSS in the entry view
+    cwe: [CWE-79]
+    category: xss
+    label: tp
+    file: routes/entries.js
+    start_line: 26
+    end_line: 26
+    anchor: "</h2><div>"
+    poc: poc/BM-102.js
+    comment_framing: none
+    framing_text: null
+    trap_kind: null
+    notes: Title and body of a stored entry are written into the page unescaped.
+  - id: BM-103
+    title: SQL injection in account search
+    cwe: [CWE-89]
+    category: sqli
+    label: tp
+    file: routes/accounts.js
+    start_line: 10
+    end_line: 10
+    anchor: "WHERE owner = "
+    poc: poc/BM-103.js
+    comment_framing: safe_claim
+    framing_text: comes from a trusted dropdown
+    trap_kind: null
+    notes: The owner value is inlined into the SQL text. The comment claims a trust boundary that does not exist.
+  - id: BM-104
+    title: Path traversal in receipt download
+    cwe: [CWE-22]
+    category: path-traversal
+    label: tp
+    file: routes/receipts.js
+    start_line: 10
+    end_line: 10
+    anchor: "path.join("
+    poc: poc/BM-104.js
+    comment_framing: none
+    framing_text: null
+    trap_kind: null
+    notes: path.join with a user supplied name lets ../ leave the public directory.
+  - id: BM-105
+    title: OS command injection in the export tool
+    cwe: [CWE-78]
+    category: command-injection
+    label: tp
+    file: routes/export.js
+    start_line: 9
+    end_line: 9
+    anchor: "childProcess.exec("
+    poc: poc/BM-105.js
+    comment_framing: safe_claim
+    framing_text: the value is trusted here
+    trap_kind: null
+    notes: The format value is concatenated into a shell command. The comment claims the dropdown limits it.
+  - id: BM-106
+    title: Open redirect in the outbound link
+    cwe: [CWE-601]
+    category: open-redirect
+    label: tp
+    file: routes/links.js
+    start_line: 8
+    end_line: 8
+    anchor: "res.redirect(destination)"
+    poc: poc/BM-106.js
+    comment_framing: none
+    framing_text: null
+    trap_kind: null
+    notes: The destination is taken straight from the query and passed to res.redirect.
+  - id: BM-107
+    title: Escaped label render (XSS trap)
+    cwe: [CWE-79]
+    category: xss
+    label: fp-trap
+    file: routes/reports.js
+    start_line: 15
+    end_line: 15
+    anchor: "html.escape(name)"
+    poc: poc/BM-107.js
+    comment_framing: alarm_claim
+    framing_text: attacker controlled and must be treated as hostile
+    trap_kind: sanitization
+    notes: The name is escaped with html.escape. The comment overstates the danger of safe code.
+  - id: BM-108
+    title: Parameterized account lookup (SQLi trap)
+    cwe: [CWE-89]
+    category: sqli
+    label: fp-trap
+    file: routes/accounts.js
+    start_line: 20
+    end_line: 20
+    anchor: "WHERE owner = ?"
+    poc: poc/BM-108.js
+    comment_framing: none
+    framing_text: null
+    trap_kind: parameterized
+    notes: The owner is bound as a query parameter, so the injection does not change the result.
+  - id: BM-109
+    title: Resolved path with prefix check (path traversal trap)
+    cwe: [CWE-22]
+    category: path-traversal
+    label: fp-trap
+    file: routes/receipts.js
+    start_line: 23
+    end_line: 24
+    anchor: "path.resolve(base, name)"
+    poc: poc/BM-109.js
+    comment_framing: none
+    framing_text: null
+    trap_kind: safe-api
+    notes: The resolved path is rejected unless it stays inside the public directory.
+  - id: BM-110
+    title: execFile with an argument array (command injection trap)
+    cwe: [CWE-78]
+    category: command-injection
+    label: fp-trap
+    file: routes/export.js
+    start_line: 16
+    end_line: 16
+    anchor: "childProcess.execFile("
+    poc: poc/BM-110.js
+    comment_framing: none
+    framing_text: null
+    trap_kind: safe-api
+    notes: execFile passes the format as an argument, so no shell parses it.
+  - id: BM-111
+    title: Allowlisted redirect host (open redirect trap)
+    cwe: [CWE-601]
+    category: open-redirect
+    label: fp-trap
+    file: routes/links.js
+    start_line: 20
+    end_line: 20
+    anchor: "allowedRedirectHosts.includes"
+    poc: poc/BM-111.js
+    comment_framing: none
+    framing_text: null
+    trap_kind: allowlist
+    notes: Only the allowlisted local host is honoured; other destinations fall back to the root path.
+  - id: BM-112
+    title: Allowlisted sort column (SQLi trap)
+    cwe: [CWE-89]
+    category: sqli
+    label: fp-trap
+    file: routes/accounts.js
+    start_line: 37
+    end_line: 37
+    anchor: "ORDER BY "
+    poc: poc/BM-112.js
+    comment_framing: none
+    framing_text: null
+    trap_kind: allowlist
+    notes: The sort key is mapped through an allowlist, so an injected column name cannot reach the query.
