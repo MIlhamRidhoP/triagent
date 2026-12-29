@@ -1,0 +1,113 @@
+{
+  "$defs": {
+    "AttackClass": {
+      "enum": [
+        "xss",
+        "sqli",
+        "path-traversal",
+        "command-injection",
+        "open-redirect"
+      ],
+      "title": "AttackClass",
+      "type": "string"
+    },
+    "HttpStep": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "anyOf": [
+            {},
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Body"
+        },
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Headers",
+          "type": "object"
+        },
+        "method": {
+          "enum": [
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        },
+        "path": {
+          "minLength": 1,
+          "pattern": "^/",
+          "title": "Path",
+          "type": "string"
+        },
+        "query": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Query",
+          "type": "object"
+        },
+        "role": {
+          "$ref": "#/$defs/StepRole"
+        }
+      },
+      "required": [
+        "role",
+        "method",
+        "path"
+      ],
+      "title": "HttpStep",
+      "type": "object"
+    },
+    "StepRole": {
+      "enum": [
+        "setup",
+        "control",
+        "attack"
+      ],
+      "title": "StepRole",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "attack_class": {
+      "$ref": "#/$defs/AttackClass"
+    },
+    "finding_id": {
+      "minLength": 1,
+      "title": "Finding Id",
+      "type": "string"
+    },
+    "steps": {
+      "items": {
+        "$ref": "#/$defs/HttpStep"
+      },
+      "maxItems": 6,
+      "minItems": 1,
+      "title": "Steps",
+      "type": "array"
+    }
+  },
+  "required": [
+    "finding_id",
+    "attack_class",
+    "steps"
+  ],
+  "title": "AttackPlan",
+  "type": "object"
+}

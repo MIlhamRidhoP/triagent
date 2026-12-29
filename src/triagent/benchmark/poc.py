@@ -88,9 +88,12 @@ def ensure_image(docker_dir: Path, env: dict[str, str]) -> str:
 class BenchStack:
     """Context manager: start the isolated stack, run PoCs, always tear it down."""
 
-    def __init__(self, root: Path, docker_dir: Path | None = None) -> None:
+    def __init__(
+        self, root: Path, docker_dir: Path | None = None, poc_dir: Path | None = None
+    ) -> None:
         self.root = Path(root).resolve()
         self.docker_dir = Path(docker_dir) if docker_dir else REPO_BENCHMARK / "docker"
+        self.poc_dir = Path(poc_dir).resolve() if poc_dir else self.root / "poc"
         self.project = "tgbench" + uuid.uuid4().hex[:10]
         self.env: dict[str, str] = {}
         self._up = False
@@ -104,7 +107,7 @@ class BenchStack:
         base_env = dict(os.environ)
         if _run(["docker", "info"], env=base_env, timeout=60).returncode != 0:
             raise DockerError("the docker daemon is not reachable")
-        app_dir, poc_dir = self.root / "app", self.root / "poc"
+        app_dir, poc_dir = self.root / "app", self.poc_dir
         for needed in (app_dir, poc_dir, self.docker_dir / "compose.yaml"):
             if not needed.exists():
                 raise DockerError(f"missing {needed}")
@@ -215,6 +218,10 @@ class BenchStack:
 
     def run_script(self, script: str, timeout: float = 90) -> subprocess.CompletedProcess[str]:
         return self._compose("run", "--rm", "-T", "poc", "node", f"/poc/{script}", timeout=timeout)
+
+    def run_in_poc(self, *args: str, timeout: float = 90) -> subprocess.CompletedProcess[str]:
+        """Run an arbitrary command in a fresh poc container (e.g. the attack-plan runner)."""
+        return self._compose("run", "--rm", "-T", "poc", *args, timeout=timeout)
 
 
 def _last_json(text: str) -> dict[str, Any]:

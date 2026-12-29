@@ -23,9 +23,29 @@ Design principles:
 - **Measured, not assumed.** A reproducible benchmark with PoC-verified ground truth reports precision, recall, F1, false positive rate, true positive retention per category, cost and latency.
 - **Untrusted input.** Analyzed code is data. Context is redacted before it reaches a model.
 
+## What works today
+
+The MVP runs this pipeline end to end for five vulnerability classes (reflected and stored XSS,
+SQL injection, path traversal, OS command injection, open redirect):
+
+- **Ingest and dedup** Semgrep SARIF into normalized findings (`triagent ingest`).
+- **Benchmark** two intentionally vulnerable Express apps with PoC-verified ground truth, run only
+  inside a hardened, no-egress Docker sandbox (`triagent benchmark ...`).
+- **Sandbox verification** (`triagent verify`). A model proposes a declarative attack plan (a list
+  of HTTP requests, never a script); the executor fills nonces the model cannot predict, runs the
+  plan against the target in the sandbox, and a deterministic per-class oracle decides. A finding
+  is marked `exploitable` only on that evidence, never on a model's opinion. On the pilot corpus
+  the oracles label all six real weaknesses `exploitable` and all six traps `not_reproduced`.
+- **Single-model adapter** with context redaction, a per-call budget and a recording mode. Paid
+  model calls are isolated and refused while offline; the automated tests use fake responses.
+
+Not built yet, and tracked in [`PLAN.md`](PLAN.md) as deferred: multi-provider triage, tree-sitter
+context slicing, the GitHub Action and PR comments, automated fixes, the dashboard, SonarCloud and
+CodeQL adapters, and TypeScript support.
+
 ## Roadmap
 
-See [`PLAN.md`](PLAN.md) for the phased plan (ingest, benchmark, multi-model triage, context slicing, GitHub Action, sandbox verification, automated fixes, dashboard, hardening).
+See [`PLAN.md`](PLAN.md) for the phased plan and what the MVP deferred.
 
 ## Development
 

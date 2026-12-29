@@ -22,6 +22,8 @@ from triagent.ingest.sarif import ParseResult, SarifError, parse_sarif
 from triagent.ingest.semgrep import SemgrepError, run_semgrep
 from triagent.normalize import DEFAULT_LINE_WINDOW, normalize_findings
 from triagent.schema_export import check_all, export_all
+from triagent.verify.plan import PlanError
+from triagent.verify.run import VerifyError, load_plans, run_verify
 
 app = typer.Typer(
     name="triagent",
@@ -40,6 +42,11 @@ eval_app = typer.Typer(
     help="Triage evaluation against the benchmark (offline).", no_args_is_help=True
 )
 app.add_typer(eval_app, name="eval")
+verify_app = typer.Typer(
+    help="Sandbox verification: prove alerts by running declarative attack plans.",
+    no_args_is_help=True,
+)
+app.add_typer(verify_app, name="verify")
 
 
 def _version(value: bool) -> None:
@@ -337,3 +344,54 @@ def eval_run_cmd(
     for w in report["results"]["warnings"]:
         typer.echo(f"warning: {w}", err=True)
     typer.echo(f"ok: wrote {out_dir} ({report['cost']['calls']} calls)")
+
+
+@verify_app.command("check-plans")
+def verify_check_plans(
+    plans: Annotated[Path, typer.Argument(help="Attack plans JSON file.")],
+) -> None:
+    """Validate attack plans offline (shape, roles, placeholders). No Docker."""
+    try:
+        loaded = load_plans(plans)
+    except (VerifyError, PlanError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    for plan, sentinel in loaded:
+        tag = f" sentinel={'yes' if sentinel else 'no'}"
+        typer.echo(
+            f"ok  {plan.finding_id} {plan.attack_class.value} ({len(plan.steps)} steps){tag}"
+        )
+    typer.echo(f"ok: {len(loaded)} plans are valid")
+
+
+@verify_app.command("run")
+def verify_run(
+    app_root: Annotated[Path, typer.Option(help="Benchmark root with app/ and poc/.")],
+    plans: Annotated[Path, typer.Option(help="Attack plans JSON file.")],
+    out_dir: Annotated[Path, typer.Option(help="Directory for the verify report and evidence.")],
+    ground_truth: Annotated[
+        Path | None, typer.Option(help="ground-truth.yaml to score the verifier against.")
+    ] = None,
+    runs: Annotated[int, typer.Option(min=1, help="Repeat runs for stability.")] = 1,
+) -> None:
+    """Run attack plans in the hardened sandbox and judge them with the oracle. Needs Docker."""
+    try:
+        report = run_verify(app_root, plans, out_dir, ground_truth=ground_truth, runs=runs)
+    except (VerifyError, PlanError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    last = report["runs"][-1]
+    for r in last["results"]:
+        verdict = {True: "exploitable", False: "not_reproduced", None: "not_attempted"}[
+            r["exploited"]
+        ]
+        typer.echo(
+            f"{r['finding_id']:<8} {r['attack_class']:<18} {verdict:<15} {r['evidence'][:70]}"
+        )
+    if "score" in last:
+        s = last["score"]["counts"]
+        typer.echo(
+            f"score: tp={s['tp']} fp={s['fp']} tn={s['tn']} fn={s['fn']} "
+            f"errors={s['errors']} of {s['total']}"
+        )
+    typer.echo(f"ok: wrote {out_dir}")

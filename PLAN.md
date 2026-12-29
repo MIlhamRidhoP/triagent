@@ -67,13 +67,13 @@ Alur: alert Semgrep, potongan kode yang diredaksi, model menulis rencana seranga
 Lingkup: lima kelas (XSS, SQL injection, path traversal, command injection, open redirect), satu model, konteks jendela kode, maksimal 3 percobaan per alert, aplikasi Express.
 
 Langkah:
-- [ ] 4.1 Perbaikan temuan audit: batas folder di `normalize_path`, kebocoran label BM-002.
-- [ ] 4.2 Semgrep nyata pada benchmark, SARIF dan asal-usulnya disimpan, jumlah alert per item dan kelas.
-- [ ] 4.3 Aplikasi uji kedua dengan label dari PoC (draf, belum diperiksa orang kedua).
-- [ ] 4.4 Skema rencana serangan, sandbox, pemeriksa bukti, status hasil.
-- [ ] 4.5 Adapter satu model: redaksi, batas biaya, mode rekaman. Tes memakai jawaban buatan.
-- [ ] 4.6 `triagent verify`, baseline opini, evaluasi berpasangan.
-- [ ] 4.7 README sesuai yang benar-benar jalan.
+- [x] 4.1 Perbaikan temuan audit: batas folder di `normalize_path`, kebocoran label BM-002.
+- [x] 4.2 Semgrep nyata pada benchmark, SARIF dan asal-usulnya disimpan, jumlah alert per item dan kelas.
+- [x] 4.3 Aplikasi uji kedua dengan label dari PoC (draf, belum diperiksa orang kedua).
+- [x] 4.4 Skema rencana serangan, sandbox, pemeriksa bukti, status hasil.
+- [x] 4.5 Adapter satu model: redaksi, batas biaya, mode rekaman. Tes memakai jawaban buatan.
+- [x] 4.6 `triagent verify`, baseline opini, evaluasi berpasangan.
+- [x] 4.7 README sesuai yang benar-benar jalan.
 - [ ] 4.8 Run berbayar: menunggu persetujuan pemilik (model, anggaran, API key).
 
 Pengukuran:
@@ -110,4 +110,4 @@ Diisi orkestrator dari `scripts/usage.sh` di awal dan akhir tiap fase.
 Terakhir diperbarui: 2026-12-29, C1 disetujui pemilik, fase 0 sampai 3 sudah di `main` (`b6635df`).
 Fase aktif: 4 (MVP) di branch `phase/4-verify`
 Langkah terakhir yang lulus: fase 3, CI hijau
-Hal yang sedang dikerjakan saat berhenti: 4.1
+Hal yang sedang dikerjakan saat berhenti: 4.8 (run berbayar) menunggu persetujuan pemilik

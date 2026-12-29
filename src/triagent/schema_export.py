@@ -12,6 +12,7 @@ from triagent.audit import AuditEntry
 from triagent.benchmark.groundtruth import GroundTruth
 from triagent.config import Config
 from triagent.models import Finding, LlmCall
+from triagent.verify.plan import AttackPlan
 
 DRAFT = "https://json-schema.org/draft/2020-12/schema"
 
@@ -21,6 +22,7 @@ MODELS: dict[str, type[BaseModel]] = {
     "audit-entry.schema.json": AuditEntry,
     "config.schema.json": Config,
     "ground-truth.schema.json": GroundTruth,
+    "attack-plan.schema.json": AttackPlan,
 }
 
 
