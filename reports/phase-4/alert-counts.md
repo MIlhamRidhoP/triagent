@@ -17,7 +17,11 @@ kedua SARIF; `triagent eval score` akan menghasilkan pencocokan resmi setelah ve
 | **Total** | **8** | **6** | 14 alert dalam lima kelas |
 
 Satu alert lagi di `fieldnotes-bench` (`tools.js:24`, `code-string-concat` pada `eval`) adalah
-code injection (CWE-94), di luar lima kelas MVP, jadi tidak dihitung.
+code injection (CWE-95/CWE-94), di luar lima kelas MVP. `triagent verify pipeline` tetap
+memunculkannya sebagai unit: karena kelasnya di luar lima kelas, verifier menandainya
+`not_attempted`, dan karena labelnya rentan (BM-006) unit itu dihitung sebagai FN. Jadi split dev
+punya 8 unit alert (bukan 7): 4 TP lima-kelas, 3 jebakan, dan 1 FN di luar kelas. Split test
+(ledger-bench) punya 7 unit, semuanya di dalam lima kelas.
 
 ## Arti angka ini
 

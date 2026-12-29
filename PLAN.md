@@ -71,10 +71,10 @@ Langkah:
 - [x] 4.2 Semgrep nyata pada benchmark, SARIF dan asal-usulnya disimpan, jumlah alert per item dan kelas.
 - [x] 4.3 Aplikasi uji kedua dengan label dari PoC (draf, belum diperiksa orang kedua).
 - [x] 4.4 Skema rencana serangan, sandbox, pemeriksa bukti, status hasil.
-- [x] 4.5 Adapter satu model: redaksi, batas biaya, mode rekaman. Tes memakai jawaban buatan.
-- [x] 4.6 `triagent verify`, baseline opini, evaluasi berpasangan.
-- [x] 4.7 README sesuai yang benar-benar jalan.
-- [ ] 4.8 Run berbayar: menunggu persetujuan pemilik (model, anggaran, API key).
+- [x] 4.5 Adapter satu model: redaksi, batas biaya total per run (dicek sebelum tiap panggilan), mode rekaman, validasi finding_id/attack_class, tolak model tanpa harga di mode live. Tes memakai jawaban buatan. Belum pernah dipanggil live.
+- [x] 4.6 `triagent verify` (check-plans, run) dan `triagent verify pipeline` (SARIF sampai skor, sumber rencana file/recording/live), baseline opini (adapter + mode rekaman + McNemar lewat score). Evaluasi memakai unit alert Semgrep, split dev (fieldnotes-bench) dan test (ledger-bench), alert gagal berlabel rentan dihitung FN. Angka 6/6 di `triagent verify run` hanya menguji sandbox dan oracle memakai rencana tulis tangan, bukan kemampuan model.
+- [x] 4.7 README sesuai yang benar-benar jalan, termasuk batas: rencana pilot ditulis tangan, label belum dicek orang kedua, run model belum pernah dijalankan.
+- [ ] 4.8 Run berbayar (plan_source live + baseline opini live): menunggu persetujuan pemilik (model, anggaran, API key). Mesin lengkap, offline menolak panggilan.
 
 Pengukuran:
 - Unit: satu alert unik setelah dedup yang cocok dengan satu item berlabel. Pencocokan memakai aturan A-29 (berkas sama, toleransi 2 baris, CWE ketat dan longgar, satu-ke-satu).

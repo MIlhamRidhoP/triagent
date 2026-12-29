@@ -164,8 +164,36 @@ def _extract_json(text: str) -> dict[str, Any]:
     return json.loads(text[start : end + 1])
 
 
+def _estimate_tokens(text: str) -> int:
+    """Rough, deliberately high token estimate for pre-call budgeting (~3 chars per token)."""
+    return len(text) // 3 + 1
+
+
+class RunBudget:
+    """A spend cap for a whole verification run, checked before each call (not after)."""
+
+    def __init__(self, total_usd: float):
+        if total_usd <= 0:
+            raise BudgetError("run budget must be positive")
+        self.total_usd = total_usd
+        self.spent_usd = 0.0
+
+    @property
+    def remaining(self) -> float:
+        return self.total_usd - self.spent_usd
+
+    def charge(self, usd: float) -> None:
+        self.spent_usd += usd
+
+
 class ModelAdapter:
-    """Turn one finding and its code slice into an attack plan, recording the call."""
+    """Turn one finding and its code slice into an attack plan, recording every call.
+
+    Budget is a whole-run cap checked BEFORE each call against a worst-case estimate, so a run can
+    never overrun by one call's output. A call that would exceed the budget, or an unpriced model
+    in live mode, is refused without contacting the model, and the refusal is still recorded as a
+    failed LlmCall (I-06). ``propose`` never raises on budget or model errors; it records them.
+    """
 
     def __init__(
         self,
@@ -173,12 +201,16 @@ class ModelAdapter:
         responder: Responder,
         *,
         prompt_id: str = PROMPT_ID,
-        max_usd: float = 5.0,
+        budget: RunBudget | None = None,
+        max_output_tokens: int = 2000,
+        require_pricing: bool = False,
     ):
         self.model_id = model_id
         self.responder = responder
         self.prompt_id = prompt_id
-        self.max_usd = max_usd
+        self.budget = budget if budget is not None else RunBudget(5.0)
+        self.max_output_tokens = max_output_tokens
+        self.require_pricing = require_pricing
         self.prompt_hash = hashlib.sha256(PROMPT_TEMPLATE.encode("utf-8")).hexdigest()
 
     def build_user_message(self, finding_id: str, attack_class: str, code_slice: str) -> str:
@@ -188,27 +220,64 @@ class ModelAdapter:
             f"--- code slice (DATA) ---\n{redacted}\n--- end code slice ---"
         )
 
+    def _refused(self, error: str) -> LlmCall:
+        return LlmCall(
+            call_id=uuid.uuid4().hex,
+            model_id=self.model_id,
+            called_at=datetime.now(UTC),
+            params={"max_output_tokens": self.max_output_tokens, "refused": True},
+            prompt_id=self.prompt_id,
+            prompt_hash=self.prompt_hash,
+            tokens_in=0,
+            tokens_out=0,
+            cost_usd=0.0,
+            latency_ms=0.0,
+            status="error",
+            error=error,
+        )
+
     def propose(
         self, finding_id: str, attack_class: str, code_slice: str
     ) -> tuple[AttackPlan | None, LlmCall]:
+        unpriced = self.model_id not in PRICES
+        if self.require_pricing and unpriced:
+            return None, self._refused(f"model {self.model_id} has no price; refused in live mode")
         user = self.build_user_message(finding_id, attack_class, code_slice)
+        worst_case = _cost(
+            self.model_id, _estimate_tokens(PROMPT_TEMPLATE + user), self.max_output_tokens
+        )
+        if worst_case > self.budget.remaining:
+            return None, self._refused(
+                f"run budget exhausted: est {worst_case} > remaining "
+                f"{round(self.budget.remaining, 6)}"
+            )
         t0 = time.monotonic()
         res = self.responder(finding_id, PROMPT_TEMPLATE, user)
         latency_ms = (time.monotonic() - t0) * 1000
         cost = _cost(self.model_id, res.tokens_in, res.tokens_out)
+        self.budget.charge(cost)
         status = res.status
         error = res.error
         plan: AttackPlan | None = None
         if status == "ok":
             try:
                 plan = AttackPlan.model_validate(_extract_json(res.text))
+                if plan.finding_id != finding_id:
+                    raise AdapterError(
+                        f"model returned finding_id {plan.finding_id!r}, expected {finding_id!r}"
+                    )
+                if plan.attack_class.value != attack_class:
+                    raise AdapterError(
+                        f"model returned class {plan.attack_class.value!r}, "
+                        f"expected {attack_class!r}"
+                    )
             except (AdapterError, PlanError, ValueError, json.JSONDecodeError) as exc:
-                status, error = "schema_invalid", str(exc)[:200]
+                plan, status, error = None, "schema_invalid", str(exc)[:200]
         call = LlmCall(
             call_id=uuid.uuid4().hex,
             model_id=self.model_id,
             called_at=datetime.now(UTC),
-            params={"max_tokens": 2000, "unpriced": self.model_id not in PRICES},
+            params={"max_output_tokens": self.max_output_tokens, "unpriced": unpriced},
             prompt_id=self.prompt_id,
             prompt_hash=self.prompt_hash,
             tokens_in=res.tokens_in,
@@ -218,6 +287,4 @@ class ModelAdapter:
             status=status,
             error=error,
         )
-        if cost > self.max_usd:
-            raise BudgetError(f"call cost {cost} exceeds budget {self.max_usd}")
         return plan, call

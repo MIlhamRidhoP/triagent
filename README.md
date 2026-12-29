@@ -31,13 +31,29 @@ SQL injection, path traversal, OS command injection, open redirect):
 - **Ingest and dedup** Semgrep SARIF into normalized findings (`triagent ingest`).
 - **Benchmark** two intentionally vulnerable Express apps with PoC-verified ground truth, run only
   inside a hardened, no-egress Docker sandbox (`triagent benchmark ...`).
-- **Sandbox verification** (`triagent verify`). A model proposes a declarative attack plan (a list
-  of HTTP requests, never a script); the executor fills nonces the model cannot predict, runs the
-  plan against the target in the sandbox, and a deterministic per-class oracle decides. A finding
-  is marked `exploitable` only on that evidence, never on a model's opinion. On the pilot corpus
-  the oracles label all six real weaknesses `exploitable` and all six traps `not_reproduced`.
-- **Single-model adapter** with context redaction, a per-call budget and a recording mode. Paid
-  model calls are isolated and refused while offline; the automated tests use fake responses.
+- **Sandbox verification** (`triagent verify`). An attack plan (a list of HTTP requests, never a
+  script) is filled with nonces the plan's author cannot predict, run against the target in the
+  sandbox, and judged by a deterministic per-class oracle. A finding is marked `exploitable` only
+  on that evidence, never on a model's opinion.
+- **Full pipeline in one command** (`triagent verify pipeline`): Semgrep SARIF, ingest and dedup,
+  code window around each alert, redaction, plan, sandbox, oracle, scored report. The plan source
+  is chosen explicitly: hand-written fixtures, a recorded cassette, or a live model. An alert the
+  pipeline cannot plan for, or whose plan the sandbox cannot reproduce, is kept as `not_attempted`
+  or `not_reproduced` and (when its label is vulnerable) counted as a false negative.
+- **Single-model adapter and an LLM-opinion baseline**, both with context redaction, a whole-run
+  budget checked before each call, and a recording mode. Live calls are refused while offline; the
+  automated tests use fake and recorded responses.
+
+### What the pilot numbers do and do not show
+
+Running `triagent verify run` with **hand-written** attack plans against the ledger-bench pilot
+(six vulnerable items, six traps) makes the oracles return `exploitable` for all six vulnerable and
+`not_reproduced` for all six traps. This tests the sandbox and the oracles only. It does **not**
+measure any model's ability to write a plan: no model call has been made yet. The labels of both
+benchmark apps are PoC-backed but **have not yet been checked by a second person** (O-10). A live,
+model-sourced run (and the opinion baseline it is compared against with McNemar) is wired but
+unrun, because it needs a paid API; the model, call count and estimated cost are reported before
+any such run.
 
 Not built yet, and tracked in [`PLAN.md`](PLAN.md) as deferred: multi-provider triage, tree-sitter
 context slicing, the GitHub Action and PR comments, automated fixes, the dashboard, SonarCloud and

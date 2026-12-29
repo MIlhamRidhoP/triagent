@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from triagent.models import LlmCall
+from triagent.models import Finding, LlmCall, Verdict
 from triagent.verify.adapter import (
     AdapterError,
     BudgetError,
@@ -19,9 +19,13 @@ from triagent.verify.adapter import (
     LiveResponder,
     ModelAdapter,
     RecordingResponder,
+    ResponderResult,
+    RunBudget,
     _cost,
 )
+from triagent.verify.baseline import POSITIVE, OpinionAdapter
 from triagent.verify.oracle import OracleError, decide
+from triagent.verify.pipeline import classify
 from triagent.verify.plan import AttackClass, AttackPlan, PlanError, fill_plan, new_nonces
 from triagent.verify.redact import mask_secrets, redact_slice
 from triagent.verify.run import load_plans, score
@@ -282,28 +286,56 @@ def test_adapter_returns_plan_and_records_call() -> None:
 
 
 def test_adapter_marks_bad_json_schema_invalid() -> None:
-    class Bad:
-        def __call__(self, finding_id, system, user):
-            from triagent.verify.adapter import ResponderResult
+    def bad(finding_id, system, user):
+        return ResponderResult(text="not json", tokens_in=10, tokens_out=5)
 
-            return ResponderResult(text="not json", tokens_in=10, tokens_out=5)
-
-    plan, call = ModelAdapter("claude-opus-5-6", Bad()).propose("f", "xss", "code")
+    plan, call = ModelAdapter("claude-opus-5-6", bad).propose("f", "xss", "code")
     assert plan is None and call.status == "schema_invalid" and call.error
 
 
-def test_adapter_enforces_budget() -> None:
-    responder = FakeResponder({"f-1": _fake_plan_json("f-1")}, tokens=(5_000_000, 5_000_000))
+def test_adapter_rejects_mismatched_finding_id() -> None:
+    responder = FakeResponder({"asked": _fake_plan_json("other-id")})
+    plan, call = ModelAdapter("claude-opus-5-6", responder).propose("asked", "xss", "code")
+    assert plan is None and call.status == "schema_invalid" and "finding_id" in (call.error or "")
+
+
+def test_adapter_rejects_mismatched_class() -> None:
+    responder = FakeResponder({"f-1": _fake_plan_json("f-1")})  # plan is xss
+    plan, call = ModelAdapter("claude-opus-5-6", responder).propose("f-1", "sqli", "code")
+    assert plan is None and call.status == "schema_invalid" and "class" in (call.error or "")
+
+
+def test_adapter_budget_checked_before_call_and_recorded() -> None:
+    calls = []
+
+    def responder(finding_id, system, user):
+        calls.append(finding_id)
+        return ResponderResult(
+            text=json.dumps(_fake_plan_json(finding_id)), tokens_in=1, tokens_out=1
+        )
+
+    adapter = ModelAdapter("claude-opus-5-6", responder, budget=RunBudget(0.00000001))
+    plan, call = adapter.propose("f-1", "xss", "code")
+    assert plan is None and call.status == "error" and "budget" in (call.error or "")
+    assert call.cost_usd == 0.0 and calls == []  # refused before contacting the model
+
+
+def test_adapter_unpriced_model_refused_in_live_mode() -> None:
+    responder = FakeResponder({"f-1": _fake_plan_json("f-1")})
+    adapter = ModelAdapter("made-up-model", responder, require_pricing=True)
+    plan, call = adapter.propose("f-1", "xss", "code")
+    assert plan is None and call.status == "error" and "no price" in (call.error or "")
+
+
+def test_run_budget_rejects_nonpositive() -> None:
     with pytest.raises(BudgetError):
-        ModelAdapter("claude-opus-5-6", responder, max_usd=1.0).propose("f-1", "xss", "code")
+        RunBudget(0)
 
 
 def test_adapter_slice_is_redacted_before_send() -> None:
     seen = {}
 
     def responder(finding_id, system, user):
-        from triagent.verify.adapter import ResponderResult
-
         seen["user"] = user
         return ResponderResult(
             text=json.dumps(_fake_plan_json(finding_id)), tokens_in=1, tokens_out=1
@@ -367,3 +399,99 @@ def test_load_plans_rejects_duplicate_ids(tmp_path) -> None:
     p.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(PlanError, match="duplicate"):
         load_plans(p)
+
+
+# --- baseline (FAKE opinion responder) ----------------------------------------------------
+
+
+def test_opinion_adapter_parses_verdict_and_records() -> None:
+    def responder(finding_id, system, user):
+        return ResponderResult(
+            text=json.dumps({"verdict": "likely_tp", "confidence": 0.8, "reason": "x"}),
+            tokens_in=20,
+            tokens_out=8,
+        )
+
+    verdict, call = OpinionAdapter("claude-opus-5-6", responder).judge("f-1", "xss", "code")
+    assert verdict is Verdict.LIKELY_TP and verdict in POSITIVE
+    assert call.status == "ok" and call.prompt_id == "opinion-baseline-v1"
+
+
+def test_opinion_adapter_budget_refusal_recorded() -> None:
+    def responder(finding_id, system, user):  # must not be called
+        raise AssertionError("budget should block the call")
+
+    verdict, call = OpinionAdapter(
+        "claude-opus-5-6", responder, budget=RunBudget(0.00000001)
+    ).judge("f-1", "xss", "code")
+    assert verdict is None and call.status == "error" and "budget" in (call.error or "")
+
+
+# --- classify -----------------------------------------------------------------------------
+
+
+def _finding(cwe: list[str]) -> Finding:
+    return Finding.model_validate(
+        {
+            "id": "x",
+            "source_tool": "semgrep",
+            "rule_id": "r",
+            "cwe": cwe,
+            "location": {"file": "a.js", "start_line": 1, "end_line": 1},
+            "message": "m",
+        }
+    )
+
+
+def test_classify_maps_cwe_to_mvp_class() -> None:
+    assert classify(_finding(["CWE-79"])) is AttackClass.XSS
+    assert classify(_finding(["CWE-89"])) is AttackClass.SQLI
+    assert classify(_finding(["CWE-22"])) is AttackClass.PATH_TRAVERSAL
+    assert classify(_finding(["CWE-78"])) is AttackClass.COMMAND_INJECTION
+    assert classify(_finding(["CWE-601"])) is AttackClass.OPEN_REDIRECT
+    assert classify(_finding(["CWE-94"])) is None  # code injection, outside the five
+
+
+# --- full pipeline wiring (FAKE sandbox, real corpus files, offline) ----------------------
+
+
+class _FakeVerifier:
+    """Stands in for the Docker sandbox: a perfect oracle over a known vulnerable-id set."""
+
+    def __init__(self, vulnerable: set[str]):
+        self.vulnerable = vulnerable
+        self.seen: list[str] = []
+
+    def verify(self, plan, *, sentinel=None):
+        self.seen.append(plan.finding_id)
+        hit = plan.finding_id in self.vulnerable
+        return {
+            "attack_class": plan.attack_class.value,
+            "exploited": hit,
+            "evidence": "fake exploited" if hit else "fake clean",
+            "error": "",
+        }
+
+
+def test_pipeline_wires_sarif_to_score_offline(tmp_path) -> None:
+    from triagent.verify.pipeline import run_pipeline
+
+    root = "benchmark-test"
+    sarif = "reports/phase-4/semgrep/ledger-bench.wide.sarif"
+    gt = "benchmark-test/ground-truth.yaml"
+    plans = "benchmark-test/verify/plans.json"
+    fake = _FakeVerifier({"BM-101", "BM-103", "BM-104", "BM-105"})
+    report = run_pipeline(
+        sarif,
+        root,
+        gt,
+        tmp_path / "out",
+        plan_source="file",
+        split="test",
+        plans_file=plans,
+        verifier=fake,
+    )
+    c = report["score"]["counts"]
+    assert report["alert_units"] == 7
+    assert c == {"tp": 4, "fp": 0, "tn": 3, "fn": 0, "errors": 0, "total": 7}
+    assert set(report["scanner_missed_tp"]) == {"BM-102", "BM-106"}

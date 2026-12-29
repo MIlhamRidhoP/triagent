@@ -39,11 +39,18 @@ if tg verify check-plans benchmark-test/verify/plans.json >/dev/null 2>&1; then
 else
   bad "rencana ledger-bench tidak lulus check-plans"
 fi
+if tg verify check-plans benchmark/verify/plans.json >/dev/null 2>&1; then
+  ok "rencana fieldnotes-bench lulus check-plans"
+else
+  bad "rencana fieldnotes-bench tidak lulus check-plans"
+fi
 "$PY" - <<'PYEOF' && ok "setiap rencana memakai satu dari lima kelas MVP" || bad "ada kelas serangan di luar lima kelas MVP"
 import json, sys
 allowed = {"xss", "sqli", "path-traversal", "command-injection", "open-redirect"}
-doc = json.load(open("benchmark-test/verify/plans.json", encoding="utf-8"))
-bad = [i["plan"]["attack_class"] for i in doc["items"] if i["plan"]["attack_class"] not in allowed]
+bad = []
+for f in ("benchmark-test/verify/plans.json", "benchmark/verify/plans.json"):
+    doc = json.load(open(f, encoding="utf-8"))
+    bad += [i["plan"]["attack_class"] for i in doc["items"] if i["plan"]["attack_class"] not in allowed]
 sys.exit(1 if bad else 0)
 PYEOF
 

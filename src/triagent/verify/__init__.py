@@ -8,6 +8,7 @@ A finding becomes ``exploitable`` only on oracle evidence, never on model opinio
 
 from __future__ import annotations
 
+from triagent.verify.adapter import ModelAdapter, RunBudget
 from triagent.verify.oracle import OracleError, decide
 from triagent.verify.plan import AttackClass, AttackPlan, HttpStep, PlanError, fill_plan
 
@@ -17,6 +18,8 @@ __all__ = [
     "HttpStep",
     "PlanError",
     "OracleError",
+    "ModelAdapter",
+    "RunBudget",
     "decide",
     "fill_plan",
 ]

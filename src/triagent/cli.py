@@ -395,3 +395,58 @@ def verify_run(
             f"errors={s['errors']} of {s['total']}"
         )
     typer.echo(f"ok: wrote {out_dir}")
+
+
+@verify_app.command("pipeline")
+def verify_pipeline(
+    sarif: Annotated[Path, typer.Option(help="Semgrep SARIF for this corpus.")],
+    app_root: Annotated[Path, typer.Option(help="Benchmark root with app/ and poc/.")],
+    ground_truth: Annotated[Path, typer.Option(help="ground-truth.yaml for this corpus.")],
+    out_dir: Annotated[Path, typer.Option(help="Directory for the report and evidence.")],
+    split: Annotated[str, typer.Option(help="Split name, e.g. dev or test.")],
+    plan_source: Annotated[
+        str, typer.Option(help="Where plans come from: file | recording | live.")
+    ] = "file",
+    plans: Annotated[
+        Path | None, typer.Option(help="Hand-written plans (file source) and sentinels.")
+    ] = None,
+    sentinels: Annotated[
+        Path | None, typer.Option(help="Plans file to read path-traversal sentinels from.")
+    ] = None,
+    recording: Annotated[
+        Path | None, typer.Option(help="Cassette for recording plan source.")
+    ] = None,
+    baseline_recording: Annotated[
+        Path | None, typer.Option(help="Cassette for the LLM-opinion baseline.")
+    ] = None,
+    model: Annotated[str, typer.Option(help="Model id for recording/live.")] = "claude-opus-5-6",
+    budget_usd: Annotated[float, typer.Option(help="Whole-run spend cap (USD).")] = 5.0,
+    max_attempts: Annotated[int, typer.Option(min=1, help="Plan attempts per alert.")] = 3,
+    line_tolerance: Annotated[int, typer.Option(min=0)] = 2,
+) -> None:
+    """Full path SARIF to scored report in one command. Needs Docker (live needs a paid model)."""
+    from triagent.verify.pipeline import run_pipeline, summarize
+
+    try:
+        report = run_pipeline(
+            sarif,
+            app_root,
+            ground_truth,
+            out_dir,
+            plan_source=plan_source,
+            split=split,
+            plans_file=plans,
+            sentinels_file=sentinels,
+            recording=recording,
+            baseline_recording=baseline_recording,
+            model_id=model,
+            budget_usd=budget_usd,
+            max_attempts=max_attempts,
+            line_tolerance=line_tolerance,
+        )
+    except (VerifyError, PlanError) as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    for line in summarize(report):
+        typer.echo(line)
+    typer.echo(f"ok: wrote {out_dir}")

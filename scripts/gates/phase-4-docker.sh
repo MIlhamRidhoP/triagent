@@ -42,6 +42,30 @@ expect = {"tp": 6, "fp": 0, "tn": 6, "fn": 0, "errors": 0, "total": 12}
 sys.exit(0 if c == expect else 1)
 PYEOF
 
+# Full pipeline (SARIF to score), hand-written plans, both splits. Proves the end-to-end wiring,
+# not model skill: plan_source=file.
+pipeline_check() {  # $1 split, $2 corpus, $3 sarif, $4 expected-json
+  local sp="$1" root="$2" sarif="$3" expect="$4"
+  local od="$out/pipe-$sp"
+  "$PY" -m triagent verify pipeline --sarif "$sarif" --app-root "$root" \
+    --ground-truth "$root/ground-truth.yaml" --out-dir "$od" --split "$sp" \
+    --plan-source file --plans "$root/verify/plans.json" > "$tmp/pipe-$sp.log" 2>&1
+  local rc=$?
+  sed -n '1,30p' "$tmp/pipe-$sp.log"
+  [ "$rc" -eq 0 ] || { bad "pipeline $sp keluar dengan kode $rc"; return; }
+  EXPECT="$expect" "$PY" - "$od/pipeline-report.json" <<'PYEOF' \
+    && ok "pipeline $sp: skor sesuai harapan" || bad "pipeline $sp: skor tidak sesuai"
+import json, os, sys
+rep = json.load(open(sys.argv[1], encoding="utf-8"))
+sys.exit(0 if rep["score"]["counts"] == json.loads(os.environ["EXPECT"]) else 1)
+PYEOF
+}
+
+pipeline_check test benchmark-test reports/phase-4/semgrep/ledger-bench.wide.sarif \
+  '{"tp":4,"fp":0,"tn":3,"fn":0,"errors":0,"total":7}'
+pipeline_check dev benchmark reports/phase-4/semgrep/fieldnotes-bench.wide.sarif \
+  '{"tp":4,"fp":0,"tn":3,"fn":1,"errors":1,"total":8}'
+
 echo
 if [ "$fail" -eq 0 ]; then echo "GERBANG FASE 4 (docker): LULUS"; else echo "GERBANG FASE 4 (docker): GAGAL"; fi
 exit "$fail"
