@@ -12,13 +12,9 @@ Aturan umum: satu fase hanya selesai bila `scripts/gate.sh N` lulus dan review t
 | 1 | Kerangka, skema, CLI, audit log | Sonnet | - | 4 sampai 8% | [x] |
 | 2 | Ingest SARIF, adapter Semgrep, dedup | Sonnet | - | 4 sampai 8% | [x] |
 | 3 | Benchmark dan harness evaluasi | Sonnet (instruksi pemilik; rencana semula Opus) | **C1** | 8 sampai 14% | [x] |
-| 4 | Triase LLM multi-model, redaksi | Sonnet | - | 8 sampai 14% | [ ] |
-| 5 | Slicing konteks kode | Sonnet | - | 6 sampai 12% | [ ] |
-| 6 | GitHub Action dan komentar PR | Sonnet | **C2** | 6 sampai 10% | [ ] |
-| 7 | Verifikasi di sandbox | **Opus** | **C3** (setelah fase 8) | 12 sampai 22% | [ ] |
-| 8 | Perbaikan otomatis | **Opus** | **C3** | 10 sampai 18% | [ ] |
-| 9 | Dashboard dan laporan | Sonnet | - | 8 sampai 14% | [ ] |
-| 10 | Pengerasan keamanan dan serah terima | **Opus** | **C4** | 6 sampai 12% | [ ] |
+| 4 | MVP: buktikan alert di sandbox (`triagent verify`) | sesi pemilik | **C2** | belum diketahui | [~] |
+
+Rencana lama fase 4 sampai 10 diganti MVP ini atas keputusan pemilik (2026-12-29, lihat K-10 dan A-30 di `DECISIONS.md`). Isi yang ditunda ada di "Ditunda" di bawah.
 
 *Persen dari batas mingguan paket Max 5x, dan hanya tebakan kasar. Total sekitar 75 sampai 140% dari satu minggu. Kalibrasi dengan tabel pemakaian di bawah setelah Fase 1. Di Max 20x kemungkinan sekitar setengahnya.
 
@@ -27,9 +23,7 @@ Aturan umum: satu fase hanya selesai bila `scripts/gate.sh N` lulus dan review t
 Di titik cek orkestrator berhenti dan mengirim satu laporan (maksimal satu halaman): apa yang jadi, hasil gerbang, temuan review yang tersisa, keputusan yang butuh pemilik, kuota terpakai. Pemilik membalas "lanjut" atau memberi koreksi singkat. Setelah "lanjut", orkestrator merge branch fase ke `main` dan meneruskan.
 
 - **C1** setelah Fase 3: fondasi dan alat ukur siap.
-- **C2** setelah Fase 6: produk inti jalan end-to-end tanpa sandbox.
-- **C3** setelah Fase 8: sandbox dan perbaikan otomatis (risiko tertinggi).
-- **C4** setelah Fase 10: serah terima akhir.
+- **C2** setelah Fase 4: MVP siap dinilai. Merge ke `main`, run berbayar, dan lisensi diputuskan pemilik.
 
 ## Rincian fase
 
@@ -64,47 +58,40 @@ Gerbang: tes golden pada fixture SARIF nyata; tes dedup.
 Gerbang: tes metrik pada kasus yang dihitung tangan; ground truth tervalidasi skema; PoC benchmark berjalan.
 Titik cek: **C1**.
 
-### Fase 4: triase LLM
-- Konsultasi `literature-advisor` untuk desain prompt triase.
-- Adapter model (minimal tiga penyedia), profil di `config/models.yaml`, keluaran JSON berskema dengan retry, registri prompt berhash, penghitung biaya dan latensi.
-- Modul redaksi (I-03, I-09).
-- Verdict tidak pernah menghapus temuan (I-01).
-- Run berbayar pertama hanya setelah anggaran disebut di prompt peluncuran.
-Gerbang: tes kontrak dengan rekaman; tes redaksi; tes bahwa temuan `likely_fp` tetap ada di keluaran.
+### Fase 4: MVP, buktikan alert di sandbox
 
-### Fase 5: slicing konteks
-- Parser tree-sitter untuk JS dan TS, slice sumber ke sink di sekitar temuan, anggaran token, fallback ke jendela file.
-- Eval: file utuh versus slice (biaya, F1) di benchmark.
-Gerbang: tes slice pada kasus benchmark; perbandingan tercatat di `reports/phase-5/`.
+Masalah: alert scanner tidak menjawab apakah celahnya bisa dieksploitasi. Keputusan MVP datang dari hasil eksekusi, bukan opini model (I-02).
 
-### Fase 6: GitHub Action
-- `action.yml` komposit, unggah SARIF, komentar inline di PR (klien dengan mock di tes), mode dry-run, konfigurasi `.triagent.yml`.
-- Adapter SonarCloud opsional bila token tersedia.
-Gerbang: tes klien PR dengan mock; workflow contoh lulus di CI.
+Alur: alert Semgrep, potongan kode yang diredaksi, model menulis rencana serangan (JSON berskema, hanya permintaan HTTP), eksekutor menjalankannya di sandbox, pemeriksa bukti per kelas memutuskan.
+
+Lingkup: lima kelas (XSS, SQL injection, path traversal, command injection, open redirect), satu model, konteks jendela kode, maksimal 3 percobaan per alert, aplikasi Express.
+
+Langkah:
+- [ ] 4.1 Perbaikan temuan audit: batas folder di `normalize_path`, kebocoran label BM-002.
+- [ ] 4.2 Semgrep nyata pada benchmark, SARIF dan asal-usulnya disimpan, jumlah alert per item dan kelas.
+- [ ] 4.3 Aplikasi uji kedua dengan label dari PoC (draf, belum diperiksa orang kedua).
+- [ ] 4.4 Skema rencana serangan, sandbox, pemeriksa bukti, status hasil.
+- [ ] 4.5 Adapter satu model: redaksi, batas biaya, mode rekaman. Tes memakai jawaban buatan.
+- [ ] 4.6 `triagent verify`, baseline opini, evaluasi berpasangan.
+- [ ] 4.7 README sesuai yang benar-benar jalan.
+- [ ] 4.8 Run berbayar: menunggu persetujuan pemilik (model, anggaran, API key).
+
+Pengukuran:
+- Unit: satu alert unik setelah dedup yang cocok dengan satu item berlabel. Pencocokan memakai aturan A-29 (berkas sama, toleransi 2 baris, CWE ketat dan longgar, satu-ke-satu).
+- `fieldnotes-bench` adalah data pengembangan. Aplikasi kedua adalah data uji. Pembagian per aplikasi, bukan per alert. Varian mutasi hanya uji ketahanan, bukan sampel baru.
+- TP: `exploitable` dan label rentan. FP: `exploitable` dan label aman. FN: label rentan tetapi `not_reproduced` atau `not_attempted`. TN: label aman dan bukan `exploitable`.
+- Presisi dan recall dilaporkan dengan interval Wilson 95%, total dan per kelas. Celah yang tidak ditandai Semgrep dilaporkan terpisah sebagai recall ujung ke ujung.
+- Pembanding: (a) semua alert dianggap benar; (b) opini model yang sama dengan konteks yang sama tanpa eksekusi. Beda (b) diuji dengan McNemar eksak.
+- Target 60 alert uji (30 rentan, 30 aman). Di bawah itu hasilnya disebut pilot.
+- Tiga run mengukur kestabilan, bukan menambah sampel.
+- Alert tanpa label ditinjau manual sebelum hasil model dibuka.
+
+Gerbang: `scripts/gates/phase-4.sh` (offline) dan `scripts/gates/phase-4-docker.sh` (butuh Docker).
 Titik cek: **C2**.
 
-### Fase 7: verifikasi sandbox (Opus)
-- Konsultasi `literature-advisor` (prinsip bukti memutuskan, mode gagal).
-- Runner Docker: tanpa jaringan, non-root, sistem berkas hanya baca, batas CPU, memori, waktu.
-- Peluncuran aplikasi target dari konfigurasi, pembuatan PoC oleh LLM, eksekusi, penyimpanan bukti, hasil `exploitable` atau `not_reproduced`.
-Gerbang: tes egress terblokir, tes isolasi, tes batas waktu, bukti tersimpan; `not_reproduced` tidak mengubah status temuan jadi suppressed.
+### Ditunda
 
-### Fase 8: perbaikan otomatis (Opus)
-- Usulan patch di branch terpisah, jalankan tes proyek, pindai ulang, lolos hanya bila tes lulus, temuan hilang, dan tidak ada temuan baru.
-- PR lewat klien (mock di tes). Tidak pernah menyentuh branch default (I-07).
-Gerbang: tes alur patch pada kasus benchmark; tes bahwa branch default tidak pernah ditulis.
-Titik cek: **C3**.
-
-### Fase 9: dashboard dan laporan
-- Laporan statis satu berkas HTML, dashboard FastAPI.
-- Funnel dari alert mentah ke temuan terbukti, halaman detail (jalur sumber ke sink, bukti, diff patch), tren, perbandingan model, matriks kepatuhan CWE ke OWASP.
-Gerbang: tes render, tes snapshot, pemeriksaan aksesibilitas dasar.
-
-### Fase 10: pengerasan dan serah terima (Opus)
-- Suite injeksi prompt lewat komentar dan string di kode, uji fuzz redaksi, audit dependensi, `SECURITY.md`, dokumen ancaman final, pemeriksaan jejak audit.
-- README dan panduan pemasangan final.
-Gerbang: suite injeksi lulus (temuan tidak berubah oleh teks di kode), tes redaksi, hygiene.
-Titik cek: **C4**.
+Tidak dikerjakan di MVP dan butuh keputusan baru: triase tiga penyedia, slicing tree-sitter, komentar PR dan GitHub Action, perbaikan otomatis, dashboard, SonarCloud dan CodeQL, TypeScript, kelas otorisasi, SSRF, dan prototype pollution.
 
 ## Catatan pemakaian kuota
 
@@ -120,7 +107,7 @@ Diisi orkestrator dari `scripts/usage.sh` di awal dan akhir tiap fase.
 
 ## Status berjalan
 
-Terakhir diperbarui: 2026-10-26, fase 3 lulus, berhenti di C1.
-Fase aktif: menunggu 'lanjut' pemilik di C1 (fase 4 belum dimulai)
-Langkah terakhir yang lulus: fase 3 (gate + review siklus 2)
-Hal yang sedang dikerjakan saat berhenti: -
+Terakhir diperbarui: 2026-12-29, C1 disetujui pemilik, fase 0 sampai 3 sudah di `main` (`b6635df`).
+Fase aktif: 4 (MVP) di branch `phase/4-verify`
+Langkah terakhir yang lulus: fase 3, CI hijau
+Hal yang sedang dikerjakan saat berhenti: 4.1
