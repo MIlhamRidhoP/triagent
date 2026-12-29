@@ -846,7 +846,7 @@ ls tests/test_eval*.py >/dev/null 2>&1 && ok "ada tes pytest untuk eval" || bad 
 "$PY" - docs/EVAL-PITFALLS.md <<'PYEOF' && ok "EVAL-PITFALLS.md: P1 sampai P9 dengan definisi benar, metadata run, definisi R-06, tanpa em dash" || bad "EVAL-PITFALLS.md tidak lengkap atau definisinya salah (lihat pesan)"
 import re, sys
 t = open(sys.argv[1], encoding="utf-8").read()
-assert "—" not in t, "ada em dash"
+assert "\u2014" not in t, "ada em dash"
 parts = re.split(r"(?m)^#{2,4}\s+(P[1-9])\b", t)
 sec = {parts[i]: parts[i + 1].lower() for i in range(1, len(parts) - 1, 2)}
 assert set(sec) == {f"P{n}" for n in range(1, 10)}, sorted(sec)
