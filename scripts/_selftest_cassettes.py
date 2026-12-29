@@ -36,10 +36,30 @@ def main(argv: list[str]) -> int:
     opinion_responses = []
     if not empty:
         for plan, _sentinel in load_plans(plans_file):
+            # The model path now expects an AttackMapping (route + tainted parameter), not a full
+            # plan. Derive a mapping from each hand-written plan's attack step so the self-test
+            # replays the same shape the live run would record.
+            attack = next(s for s in plan.steps if s.role.value == "attack")
+            if attack.query:
+                param, location = next(iter(attack.query)), "query"
+            elif attack.body:
+                param, location = next(iter(attack.body)), "body"
+            else:
+                param, location = "q", "query"
+            needs_login = any("authorization" in s.headers for s in plan.steps)
+            mapping = {
+                "finding_id": plan.finding_id,
+                "attack_class": plan.attack_class.value,
+                "method": attack.method,
+                "path": attack.path,
+                "param": param,
+                "param_location": location,
+                "needs_login": needs_login,
+            }
             plan_responses.append(
                 {
                     "finding_id": plan.finding_id,
-                    "text": json.dumps(plan.model_dump(mode="json")),
+                    "text": json.dumps(mapping),
                     "tokens_in": 0,
                     "tokens_out": 0,
                     "status": "ok",
